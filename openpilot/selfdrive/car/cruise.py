@@ -4,6 +4,7 @@ import numpy as np
 from opendbc.car.structs import car
 from openpilot.common.constants import CV
 from openpilot.sunnypilot.selfdrive.car.cruise_ext import VCruiseHelperSP
+from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management.helpers import icbm_with_op_long
 # BluePilot: with ICBM on a Ford the target follows the cluster set speed
 from openpilot.common.bluepilot import is_bluepilot
 if is_bluepilot():
@@ -43,7 +44,10 @@ class VCruiseHelper(VCruiseHelperSP):
     self.button_timers = {ButtonType.decelCruise: 0, ButtonType.accelCruise: 0}
     self.button_change_states = {btn: {"standstill": False, "enabled": False} for btn in self.button_timers}
     # BluePilot: with ICBM on a Ford the target follows the cluster set speed at engage and after a driver press
-    self.bp_cluster_set_speed = ClusterSetSpeedBP() if is_bluepilot() and follows_cluster(CP, CP_SP) else None
+    # expedition-sp: not under openpilot longitudinal with ICBM, where the truck's own set-speed handling
+    # (icbm_with_op_long) already decides the target. Both acting changed the target at every engage.
+    op_long_icbm = CP.openpilotLongitudinalControl and icbm_with_op_long(CP)
+    self.bp_cluster_set_speed = ClusterSetSpeedBP() if is_bluepilot() and follows_cluster(CP, CP_SP) and not op_long_icbm else None
     # End BluePilot
 
   @property
