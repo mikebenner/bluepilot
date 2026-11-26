@@ -1,0 +1,16 @@
+---
+description: BluePilot codebase architecture, conventions, and safety rules
+globs:
+  - "**/*.py"
+  - "**/*.js"
+  - "**/*.html"
+  - "**/*.css"
+  - "**/*.json"
+  - "**/*.capnp"
+alwaysApply: true
+---
+
+# BluePilot Codebase Rules
+
+Read and follow `AGENTS.md` at the repo root before making changes. It says which repo a change belongs in, how to
+change an upstream file, and what CI requires.

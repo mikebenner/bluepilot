@@ -216,3 +216,25 @@ class TestNotEngagedReplacement(OpenpilotTestCase):
     rule_types = _flatten_rule_types(item.get("enablement"))
     assert "offroad_only" not in rule_types, f"{key} still uses offroad_only"
     assert "not_engaged" in rule_types, f"{key} missing not_engaged"
+
+
+# BluePilot (BPx): BluePilot 7's Ford settings page
+class TestBluePilotVehicleVisuals(OpenpilotTestCase):
+  def test_rainbow_lane_lines_ordered_with_visual_toggles(self, schema):
+    items = schema["vehicle_settings"]["ford"]["items"]
+    keys = [item["key"] for item in items]
+    assert "BPRainbowLines" in keys
+    assert keys.index("BPHideCameraView") < keys.index("BPRainbowLines") < keys.index("ShowBlindspotOverlay")
+
+    item = _find_item(schema, "BPRainbowLines")
+    assert item is not None
+    assert item["title"] == "[Visuals] Rainbow Lane Lines"
+    assert item["description"] == "Inner lane lines become rainbow colored when longitudinal control is active."
+
+
+class TestBluePilotLateralToggle(OpenpilotTestCase):
+  def test_disable_toggle_leads_the_lateral_settings(self, schema):
+    keys = [item["key"] for item in schema["vehicle_settings"]["ford"]["items"]]
+    assert keys.index("disable_BP_lat_UI") + 1 == keys.index("FordPrefLateralControl")
+    assert keys.index("disable_BP_lat_UI") < keys.index("FordLowSpeedFactor_ang")
+    assert keys.index("disable_BP_lat_UI") < keys.index("enable_human_turn_detection_curv")

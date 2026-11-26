@@ -24,9 +24,6 @@ BP_PARAMS_REFRESH_PERIOD = 0.5  # seconds
 # name hudControl has for the same sound
 HUD_SOUND_BY_RAW = {raw: name for name, raw in log.SelfdriveState.AudibleAlert.schema.enumerants.items()
                     if name in structs.CarControl.HUDControl.AudibleAlert.schema.enumerants}
-# settings read by ford-op/opendbc bp-full's Ford car code, published next to the lateral ones
-BP_CAR_PARAMS = ("disable_BP_long_UI", "disable_downhill_comp_UI", "send_hands_free_cluster_msg",
-                 "send_wheel_vibration_alerts", "FordAccSendPrediction", "FordAccSendTargetSpeed")
 
 
 class ControlsExt(ModelStateBase):
@@ -137,12 +134,35 @@ class ControlsExt(ModelStateBase):
     now = time.monotonic()
     cached = getattr(self, "_bp_params_cache", None)
     if cached is None or now - getattr(self, "_bp_params_cache_time", 0.0) > BP_PARAMS_REFRESH_PERIOD:
-      cached = self.read_lateral_params() + self.read_params(BP_CAR_PARAMS)
+      cached = self.read_lateral_params() + self.read_bpx_params()  # BluePilot: the BPx settings too
       self._bp_params_cache = cached
       self._bp_params_cache_time = now
     return cached
 
-  def read_lateral_params(self) -> list[dict]:
+  # BluePilot: BPx settings for the Ford car code on bp-full
+  def read_bpx_params(self) -> list[dict]:
+    """BluePilot (BPx): the longitudinal and cluster settings the Ford car code on bp-full reads. Only
+    on BluePilot: bp-sunnypilot's opendbc doesn't have these lists."""
+    try:
+      from openpilot.common.bluepilot import is_bluepilot
+    except ImportError:
+      return []
+    if not is_bluepilot():
+      return []
+    try:
+      from opendbc.sunnypilot.car.ford.bluepilot.hud_ext import HUD_PARAMS
+      from opendbc.sunnypilot.car.ford.bluepilot.longitudinal_ext import BPX_LONG_PARAMS
+    except ImportError:  # an opendbc without the BPx car code: it has no reader for these either
+      return []
+    keys = [*BPX_LONG_PARAMS, *HUD_PARAMS]
+    try:  # expedition-sp: the wheel vibration alerts' setting, on an opendbc that has them
+      from opendbc.sunnypilot.car.ford.bluepilot.wheel_alert_ext import WHEEL_ALERT_PARAMS
+      keys += [*WHEEL_ALERT_PARAMS]
+    except ImportError:
+      pass
+    return self.read_lateral_params(keys)
+
+  def read_lateral_params(self, keys: list[str] | None = None) -> list[dict]:
     """BluePilot: UI-tunable lateral params for the opendbc lateral, as CarControlSP.params entries.
     A key never written on the device publishes its params_keys.h default, so the lateral runs
     the value the settings UI shows (#6 in ford-op/bg-opendbc). ~18 Params reads, so callers go
@@ -150,11 +170,8 @@ class ControlsExt(ModelStateBase):
     # imported here, not at module level: the key list lives in the opendbc submodule and only
     # Ford needs it, so a submodule on another layout must not break controlsd for other brands
     from opendbc.bluepilot_lateral.core.values_ext import BP_LATERAL_PARAMS
-    return self.read_params(BP_LATERAL_PARAMS)
-
-  def read_params(self, keys) -> list[dict]:
     entries = []
-    for key in keys:
+    for key in BP_LATERAL_PARAMS if keys is None else keys:
       try:
         value = self.params.get(key, return_default=True)
       except UnknownKeyName:

@@ -52,7 +52,11 @@ MonitoringPolicy = log.DriverMonitoringState.MonitoringPolicy
 TurnDirection = custom.ModelDataV2SP.TurnDirection
 
 IGNORED_SAFETY_MODES = (SafetyModel.silent, SafetyModel.noOutput)
-COMM_ISSUE_DEBOUNCE_FRAMES = 20  # BluePilot: 200 ms at 100 Hz
+
+# BluePilot: debounce for the generic commIssue catch-all, see the comment at its use site
+# (update_events) for why. 20 frames @ 100Hz = 200ms.
+COMM_ISSUE_DEBOUNCE_FRAMES = 20
+# End BluePilot
 
 
 class SelfdriveD:
@@ -133,12 +137,14 @@ class SelfdriveD:
     self.active = False
     self.mismatch_counter = 0
     self.cruise_mismatch_counter = 0
+    # BluePilot: debounce counter for the generic commIssue catch-all, see update_events
+    self.comm_issue_counter = 0
+    # End BluePilot
     self.last_steering_pressed_frame = 0
     self.distance_traveled = 0
     self.last_functional_fan_frame = 0
     self.events_prev = []
     self.logged_comm_issue = None
-    self.comm_issue_counter = 0  # BluePilot: debounce of the generic commIssue check
     self.not_running_prev = None
     self.personality = get_sanitize_int_param(
       "LongitudinalPersonality",
@@ -431,14 +437,23 @@ class SelfdriveD:
     # generic catch-all. ideally, a more specific event should be added above instead
     has_disable_events = self.events.contains(ET.NO_ENTRY) and (self.events.contains(ET.SOFT_DISABLE) or self.events.contains(ET.IMMEDIATE_DISABLE))
     no_system_errors = (not has_disable_events) or (len(self.events) == num_events)
+    # BluePilot: debounce this catch-all like the panda-safety mismatch check a few lines up already
+    # does for the same class of problem ("the status from [...] another socket [...] can arrive
+    # earlier than the other. Therefore we allow a mismatch for two samples, then we trigger the
+    # disengagement") -- this check had no such tolerance of its own. A brand-specific NO_ENTRY+
+    # SOFT_DISABLE event (e.g. radarTempUnavailable) stops suppressing this catch-all (via
+    # has_disable_events above) in the exact same frame the socket it was covering for actually
+    # recovers, racing selfdrived's own SubMaster snapshot against the other process's publish.
+    # Reproduced repeatably on Ford Reverse->Drive: longitudinalPlan.valid flips true within ~10ms
+    # of radarTempUnavailable clearing, but commIssue still fired every time regardless -- a
+    # BluePilotDev/bluepilot#188 hold on the radar side alone (bp-dev-188) narrowed but could not
+    # close this, since the race is at the transition boundary, not about recovery duration.
     warmup_sec = 5.
     big_model_settling = self.big_model_loading or time.monotonic() < self.big_model_ready_t + warmup_sec
-    # BluePilot (from bp-dev): debounce this catch-all for 200 ms, as the panda safety mismatch check
-    # above already is. A message from another process can arrive a frame or two after the event
-    # that was covering for it clears (seen on Ford going Reverse -> Drive).
     raw_comm_issue = not self.sm.all_checks() and no_system_errors and not big_model_settling  # the load holds modelV2 and friends back on purpose
     self.comm_issue_counter = self.comm_issue_counter + 1 if raw_comm_issue else 0
     if self.comm_issue_counter > COMM_ISSUE_DEBOUNCE_FRAMES:
+      # End BluePilot
       if not self.sm.all_alive():
         self.events.add(EventName.commIssue)
       elif not self.sm.all_freq_ok():
@@ -452,11 +467,17 @@ class SelfdriveD:
         'not_freq_ok': [s for s, freq_ok in self.sm.freq_ok.items() if not freq_ok],
       }
       if logs != self.logged_comm_issue:
-        cloudlog.event("commIssue", error=True, **logs)
+        # BluePilot: elapsed time since process start, so system/sentry.py's commIssue filter can
+        # tell a transient still-warming-up blip (common in the first ~20s after init, while
+        # peripheral streams like modelV2/liveCalibration/liveDelay are still catching up) from a
+        # genuine mid-drive regression. Deliberately NOT part of `logs` above — dt changes every
+        # frame, which would defeat the dedup comparison against self.logged_comm_issue and log
+        # every single frame instead of once per distinct invalid/not_alive/not_freq_ok state.
+        cloudlog.event("commIssue", error=True, dt=self.sm.frame * DT_CTRL, **logs)
+        # End BluePilot
         self.logged_comm_issue = logs
     else:
       self.logged_comm_issue = None
-    self.comm_issue_counter = 0  # BluePilot (from bp-dev): debounce of the generic commIssue check
 
     if not self.CP.notCar and not big_model_settling:  # localization has nothing to work with during the load
       # the defaults of a message that was never received are not a localizer failure

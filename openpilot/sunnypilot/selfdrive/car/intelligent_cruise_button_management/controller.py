@@ -82,6 +82,11 @@ class IntelligentCruiseButtonManagement:
     self.v_target = round(self.v_target_ms_last * speed_conv)
     self.v_cruise_min = get_minimum_set_speed(self.is_metric)
     self.v_cruise_cluster = round(CS.cruiseState.speedCluster * speed_conv)
+    # BluePilot: an unset target (the 145 kph / 90 mph maximum) or a zero one holds the cluster set speed,
+    # so ICBM never presses toward it
+    if (self.v_target >= (145 if self.is_metric else 90) or self.v_target == 0) and self.v_cruise_cluster > 0:
+      self.v_target = self.v_cruise_cluster
+    # End BluePilot
 
     # BluePilot: a target of 0, or at the top of the range (an unset set speed is clipped to it),
     # is not something to chase. Hold the cluster where it is: no presses either way.

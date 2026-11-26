@@ -124,7 +124,7 @@ class PrimeScroller(NavScroller):
       self._scroller.scroll_indicator_start_after = self._qr
       self._scroller.add_widgets([
         self._qr,
-        GreyBigButton("finish setup", "scan QR code or visit connect.comma.ai",
+        GreyBigButton("finish setup", f"scan QR code or visit {self._pairing_host()}",  # BluePilot: selected backend
                       gui_app.texture("icons_mici/settings/device/green_settings.png", 64, 64)),
         GreyBigButton("", "connect lets you review recent driving footage and bookmark events."),
       ])
@@ -136,7 +136,15 @@ class PrimeScroller(NavScroller):
     except Exception as e:
       cloudlog.warning(f"Failed to get pairing token: {e}")
       token = ""
-    return f"https://connect.comma.ai/?pair={token}"
+    return f"https://{self._pairing_host()}/?pair={token}"  # BluePilot: pair on the selected connect backend
+
+  def _pairing_host(self) -> str:
+    # BluePilot: comma / Konik / offline connect backend (bluepilot/backend_switch.py)
+    try:
+      from bluepilot.backend_switch import get_connect_backend, pairing_host
+      return pairing_host(get_connect_backend(self._params))
+    except Exception:
+      return "connect.comma.ai"
 
   def _update_layout_rects(self):
     super()._update_layout_rects()

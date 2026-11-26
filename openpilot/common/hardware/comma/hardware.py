@@ -321,9 +321,11 @@ class HardwareComma(HardwareBase):
         continue
       gov = 'ondemand' if powersave_enabled else 'performance'
       sudo_write(gov, f'/sys/devices/system/cpu/cpufreq/policy{n}/scaling_governor')
-      if not powersave_enabled:
-        # cap max core freq to 1689 Mhz
-        sudo_write('1689600', f'/sys/devices/system/cpu/cpufreq/policy{n}/scaling_max_freq')
+      # BluePilot: deliberately do NOT cap scaling_max_freq here.
+      # Upstream/comma caps the cores at 1689600 when power save is off. That blunt cap overrides AGNOS's
+      # native per-core thermal-cpufreq cooling devices (thermal-cpufreq-0..7), pinning the cores to
+      # 1.69 GHz even when cold -> starves the UI/RT processes -> commIssue. The kernel thermal framework
+      # throttles max freq reactively by temperature; leave frequency management to it.
 
     # *** IRQ config ***
 

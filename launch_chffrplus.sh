@@ -4,6 +4,9 @@ DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null && pwd )"
 
 source "$DIR/launch_env.sh"
 
+# BluePilot: set boot and logo images (non-interactive, safe to call repeatedly)
+"$DIR/scripts/boot_logo.sh" --headless --update --force --quiet
+
 function agnos_init {
   # TODO: move this to agnos
   sudo rm -f /data/etc/NetworkManager/system-connections/*.nmmeta
@@ -98,7 +101,9 @@ function launch {
   # start manager
   cd openpilot/system/manager
   if [ ! -f "$DIR/prebuilt" ]; then
-    ./build.py
+    # BluePilot: verbose build UI (progress + live scons line + failure log). Falls back to the
+    # stock build if bp_build.py can't start, so a UI bug can't leave the device unable to build.
+    ./bp_build.py || ./build.py
   fi
   ./manager.py
 

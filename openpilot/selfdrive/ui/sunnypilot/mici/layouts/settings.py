@@ -14,6 +14,11 @@ from openpilot.selfdrive.ui.sunnypilot.mici.layouts.models import ModelsLayoutMi
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
+# BluePilot: BluePilot settings panel button
+from openpilot.common.bluepilot import is_bluepilot
+if is_bluepilot():
+  from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP
+  from openpilot.selfdrive.ui.bp.mici.layouts.settings.bluepilot import BluePilotLayoutMici
 
 ICON_SIZE = 70
 BIG_ICON_SIZE = 110
@@ -68,6 +73,13 @@ class SettingsLayoutSP(OP.SettingsLayout):
 
     items.insert(1, models_btn)
     items.insert(5, sunnylink_btn)
+
+    # BluePilot: BluePilot settings button, after models and the next stock item
+    if is_bluepilot():
+      bp_panel = BluePilotLayoutMici(back_callback=gui_app.pop_widget)
+      bluepilot_btn = BigButtonBP("bluepilot", "", gui_app.texture("../../../bluepilot/assets/icons_mici/settings/car_icon.png", ICON_SIZE, ICON_SIZE))
+      bluepilot_btn.set_click_callback(lambda: gui_app.push_widget(bp_panel))
+      items.insert(3, bluepilot_btn)
 
     # front slots (only one ever visible at a time): exit-always-offroad, then enable-onroad
     items.insert(0, self._enable_offroad_btn_onroad)

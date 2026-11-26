@@ -2260,6 +2260,12 @@
           ]
         },
         {
+          "key": "disable_BP_lat_UI",
+          "widget": "toggle",
+          "title": "[Lateral Tuning] Disable BP Lateral Control",
+          "description": "Disable BluePilot 4-signal Ford lateral control."
+        },
+        {
           "key": "FordPrefLateralControl",
           "widget": "multiple_button",
           "title": "[Lateral Tuning] Primary Control Variable",
@@ -2658,6 +2664,424 @@
             {
               "type": "param",
               "key": "enable_lane_positioning_curv",
+              "equals": true
+            }
+          ]
+        },
+        {
+          "key": "BPUIDebugLog",
+          "widget": "toggle",
+          "title": "[System] UI Debug Logging",
+          "description": "Log UI state transitions for diagnosing rendering issues on device."
+        },
+        {
+          "key": "BPConnectBackend",
+          "widget": "option",
+          "needs_onroad_cycle": true,
+          "title": "[System] Connect Backend",
+          "description": "Comma Connect uses stock servers. Konik Stable sends routes to stable.konik.ai (dongle ID switches automatically). Offline Mode points at unreachable hosts so uploads never succeed. Reboot to apply.",
+          "options": [
+            {
+              "value": 0,
+              "label": "Comma Connect"
+            },
+            {
+              "value": 1,
+              "label": "Konik Stable"
+            },
+            {
+              "value": 2,
+              "label": "Offline Mode"
+            }
+          ]
+        },
+        {
+          "key": "send_hands_free_cluster_msg",
+          "widget": "toggle",
+          "title": "[Vehicle] Show BlueCruise UI on Cluster",
+          "description": "Display BlueCruise UI on the cluster for supported vehicles."
+        },
+        {
+          "key": "vbatt_pause_charging",
+          "widget": "option",
+          "title": "[Vehicle] 12V Battery Limit",
+          "description": "Set the 12V battery charging pause limit (11.0-14.0V).",
+          "min": 11.0,
+          "max": 14.0,
+          "step": 0.1,
+          "unit": "V"
+        },
+        {
+          "key": "BPUseCustomSounds",
+          "widget": "toggle",
+          "needs_onroad_cycle": true,
+          "title": "[Audio] Use Custom Engage/Disengage Sounds",
+          "description": "Replace the engage and disengage sounds with the selected sound pack. For these sound changes to take effect, you will need to reboot your device.",
+          "enablement": [
+            {
+              "type": "offroad_only"
+            }
+          ]
+        },
+        {
+          "key": "BPCustSoundsSelection",
+          "widget": "multiple_button",
+          "needs_onroad_cycle": true,
+          "title": "[Audio] Engage/Disengage Sound",
+          "description": "Choose the sound pack played when openpilot engages or disengages. For these sound changes to take effect, you will need to reboot your device.",
+          "options": [
+            {
+              "value": 0,
+              "label": "Comma 4"
+            },
+            {
+              "value": 1,
+              "label": "Comma 3x"
+            },
+            {
+              "value": 2,
+              "label": "Tesla"
+            }
+          ],
+          "enablement": [
+            {
+              "type": "offroad_only"
+            },
+            {
+              "type": "param",
+              "key": "BPUseCustomSounds",
+              "equals": true
+            }
+          ]
+        },
+        {
+          "key": "BPHideOnroadBorder",
+          "widget": "toggle",
+          "title": "[Visuals] Hide Onroad Border",
+          "description": "Hide the colored status border around the driving view."
+        },
+        {
+          "key": "mici_hide_onroad_fade",
+          "widget": "toggle",
+          "title": "[Visuals] Hide Onroad Fade (C4)",
+          "description": "Hide the onroad fade overlay (comma 4).",
+          "visibility": [
+            {
+              "type": "capability",
+              "field": "device_type",
+              "equals": "mici"
+            }
+          ]
+        },
+        {
+          "key": "BPDisableLaneLineStatusColor",
+          "widget": "toggle",
+          "title": "[Visuals] Disable Lane Line Status Color",
+          "description": "Keep lane lines grey instead of changing to green when engaged."
+        },
+        {
+          "key": "BPHideCameraView",
+          "widget": "toggle",
+          "title": "[Visuals] Minimal Driving View",
+          "description": "Disable camera feed & only show lane lines and model path."
+        },
+        {
+          "key": "BPRadRacerTheme",
+          "widget": "toggle",
+          "title": "[Visuals] 8-Bit Racer Theme (C3X)",
+          "description": "Retro 8-bit racing game onroad view: hides the camera feed, draws the road as green game lines, and moves all metrics into a gauge cluster at the bottom of the screen.",
+          "visibility": [
+            {
+              "type": "not",
+              "condition": {
+                "type": "capability",
+                "field": "device_type",
+                "equals": "mici"
+              }
+            }
+          ]
+        },
+        {
+          "key": "BPRainbowLines",
+          "widget": "toggle",
+          "title": "[Visuals] Rainbow Lane Lines",
+          "description": "Inner lane lines become rainbow colored when longitudinal control is active."
+        },
+        {
+          "key": "ShowBlindspotOverlay",
+          "widget": "toggle",
+          "title": "[Visuals] Show Blindspot Overlay",
+          "description": "Display red overlay when a vehicle is detected in the blindspot."
+        },
+        {
+          "key": "ShowBrakeStatus",
+          "widget": "toggle",
+          "title": "[Visuals] Show Brake Status",
+          "description": "Display the speed setpoint in red when the vehicle is braking."
+        },
+        {
+          "key": "BPShowConfidenceBall",
+          "widget": "toggle",
+          "title": "[Visuals] Show Confidence Ball (C3X)",
+          "description": "Display the confidence ball on the left side of the driving view.",
+          "visibility": [
+            {
+              "type": "not",
+              "condition": {
+                "type": "capability",
+                "field": "device_type",
+                "equals": "mici"
+              }
+            }
+          ]
+        },
+        {
+          "key": "BPAnimateSteeringWheel",
+          "widget": "toggle",
+          "title": "[Visuals] Animate Steering Wheel",
+          "description": "Rotate the steering wheel icon to match the current steering angle."
+        },
+        {
+          "key": "BPSteeringWheelIconStyle",
+          "widget": "multiple_button",
+          "title": "[Visuals] Wheel Icon Style",
+          "description": "Toggle wheel icon style between Comma 4 and Comma 3x wheel",
+          "options": [
+            {
+              "value": 0,
+              "label": "Comma 4"
+            },
+            {
+              "value": 1,
+              "label": "Comma 3x"
+            }
+          ]
+        },
+        {
+          "key": "BPDMStylingChoice",
+          "widget": "multiple_button",
+          "title": "[Visuals] DM Icon Style",
+          "description": "Toggle Driver Monitoring icon style between Comma 4 and Comma 3x",
+          "options": [
+            {
+              "value": 0,
+              "label": "Comma 4"
+            },
+            {
+              "value": 1,
+              "label": "Comma 3x"
+            }
+          ]
+        },
+        {
+          "key": "BpShowLateralControl",
+          "widget": "toggle",
+          "title": "[Visuals] Show Lateral Control Mode",
+          "description": "Display the lateral control mode overlay on the steering wheel icon."
+        },
+        {
+          "key": "mici_complication",
+          "widget": "multiple_button",
+          "title": "[Visuals] Lower Right Display (C4)",
+          "description": "Choose what is shown in the lower-right corner of the driving view (comma 4).",
+          "options": [
+            {
+              "value": 0,
+              "label": "Off"
+            },
+            {
+              "value": 1,
+              "label": "Lead Car Speed"
+            },
+            {
+              "value": 2,
+              "label": "Speed"
+            },
+            {
+              "value": 3,
+              "label": "Lead Car Distance"
+            },
+            {
+              "value": 4,
+              "label": "Time to Lead Car"
+            }
+          ],
+          "visibility": [
+            {
+              "type": "capability",
+              "field": "device_type",
+              "equals": "mici"
+            }
+          ]
+        },
+        {
+          "key": "FordPrefShowRadarLeadOverlay",
+          "widget": "toggle",
+          "title": "[Visuals] Show Radar Lead Overlay (Ford ACC)",
+          "description": "Display a chevron with lead vehicle info when using Ford stock ACC."
+        },
+        {
+          "key": "FordPrefRadarOverlaySize",
+          "widget": "multiple_button",
+          "title": "[Visuals] Radar Overlay Size",
+          "description": "Set the size of the radar lead overlay chevron and info boxes.",
+          "options": [
+            {
+              "value": 0,
+              "label": "Small"
+            },
+            {
+              "value": 1,
+              "label": "Medium"
+            },
+            {
+              "value": 2,
+              "label": "Large"
+            }
+          ],
+          "enablement": [
+            {
+              "type": "param",
+              "key": "FordPrefShowRadarLeadOverlay",
+              "equals": true
+            }
+          ]
+        },
+        {
+          "key": "FordPrefHybridBatteryStatus",
+          "widget": "toggle",
+          "title": "[Visuals] Show Hybrid/EV Battery Status",
+          "description": "Display the hybrid battery gauge with SOC, voltage, and amps."
+        },
+        {
+          "key": "FordPrefHybridPowerFlow",
+          "widget": "toggle",
+          "title": "[Visuals] Show Hybrid/EV Power Flow",
+          "description": "Display the power flow gauge showing throttle demand and regenerative braking."
+        },
+        {
+          "key": "FordPrefHybridDriveGaugeSize",
+          "widget": "multiple_button",
+          "title": "[Visuals] Hybrid/EV Gauge Size (C3X)",
+          "description": "Set the size of the battery and power flow gauges.",
+          "options": [
+            {
+              "value": 1,
+              "label": "Small"
+            },
+            {
+              "value": 2,
+              "label": "Large"
+            }
+          ],
+          "visibility": [
+            {
+              "type": "not",
+              "condition": {
+                "type": "capability",
+                "field": "device_type",
+                "equals": "mici"
+              }
+            }
+          ],
+          "enablement": [
+            {
+              "type": "param",
+              "key": "FordPrefHybridPowerFlow",
+              "equals": true
+            }
+          ]
+        },
+        {
+          "key": "FordPrefGaugeStyle",
+          "widget": "multiple_button",
+          "title": "[Visuals] Hybrid Gauge Style (C3X)",
+          "description": "Flat: horizontal bar in a shared container. Arched: arch above the torque bar.",
+          "options": [
+            {
+              "value": 0,
+              "label": "Flat"
+            },
+            {
+              "value": 1,
+              "label": "Arched"
+            }
+          ],
+          "visibility": [
+            {
+              "type": "not",
+              "condition": {
+                "type": "capability",
+                "field": "device_type",
+                "equals": "mici"
+              }
+            }
+          ],
+          "enablement": [
+            {
+              "type": "param",
+              "key": "FordPrefHybridPowerFlow",
+              "equals": true
+            }
+          ]
+        },
+        {
+          "key": "FordPrefHybridPowerFlowAlternate",
+          "widget": "toggle",
+          "title": "[Visuals] Hybrid/EV Gauge Style: Round (C4)",
+          "description": "Off shows the flat style; on shows the round style (comma 4).",
+          "visibility": [
+            {
+              "type": "capability",
+              "field": "device_type",
+              "equals": "mici"
+            }
+          ],
+          "enablement": [
+            {
+              "type": "param",
+              "key": "FordPrefHybridPowerFlow",
+              "equals": true
+            }
+          ]
+        },
+        {
+          "key": "disable_BP_long_UI",
+          "widget": "toggle",
+          "title": "[Longitudinal Tuning] Bypass BP Longitudinal Control",
+          "description": "Use stock longitudinal logic instead of BluePilot TTC/coasting tuning."
+        },
+        {
+          "key": "disable_downhill_comp_UI",
+          "widget": "toggle",
+          "title": "[Longitudinal Tuning] Disable Downhill Compensation",
+          "description": "Disable pitch-based brake/gas compensation when going downhill."
+        },
+        {
+          "key": "disable_ford_radar_UI",
+          "widget": "toggle",
+          "needs_onroad_cycle": true,
+          "title": "[Longitudinal Tuning] Disable Ford Radar (Vision-Only Leads)",
+          "description": "Ignore the vehicle radar and drive leads exclusively from the vision model. Requires reboot."
+        },
+        {
+          "key": "BlinkerPauseLaneChange",
+          "widget": "toggle",
+          "title": "[Lateral Tuning] Disable Lane Change Under Speed",
+          "description": "Pause lateral control when the blinker is on and below the minimum speed."
+        },
+        {
+          "key": "BlinkerMinLateralControlSpeed",
+          "widget": "option",
+          "title": "[Lateral Tuning] Minimum Speed to Pause Lane Change",
+          "description": "Below this speed, lateral control is paused when the blinker is active.",
+          "min": 5,
+          "max": 50,
+          "step": 1,
+          "enablement": [
+            {
+              "type": "param",
+              "key": "BlinkerPauseLaneChange",
               "equals": true
             }
           ]

@@ -4,6 +4,11 @@ import numpy as np
 from opendbc.car.structs import car
 from openpilot.common.constants import CV
 from openpilot.sunnypilot.selfdrive.car.cruise_ext import VCruiseHelperSP
+# BluePilot: with ICBM on a Ford the target follows the cluster set speed
+from openpilot.common.bluepilot import is_bluepilot
+if is_bluepilot():
+  from openpilot.bluepilot.selfdrive.car.bp_cluster_set_speed import ClusterSetSpeedBP, follows_cluster
+# End BluePilot
 
 
 # WARNING: this value was determined based on the model's training distribution,
@@ -37,6 +42,9 @@ class VCruiseHelper(VCruiseHelperSP):
     self.v_cruise_kph_last = 0
     self.button_timers = {ButtonType.decelCruise: 0, ButtonType.accelCruise: 0}
     self.button_change_states = {btn: {"standstill": False, "enabled": False} for btn in self.button_timers}
+    # BluePilot: with ICBM on a Ford the target follows the cluster set speed at engage and after a driver press
+    self.bp_cluster_set_speed = ClusterSetSpeedBP() if is_bluepilot() and follows_cluster(CP, CP_SP) else None
+    # End BluePilot
 
   @property
   def v_cruise_initialized(self):
@@ -48,11 +56,20 @@ class VCruiseHelper(VCruiseHelperSP):
     self.get_minimum_set_speed(is_metric)
 
     _enabled = self.update_enabled_state(CS, enabled)
+    # BluePilot: track engages and driver Set+/Set- presses
+    bp_follow = False
+    if self.bp_cluster_set_speed is not None:
+      bp_follow = self.bp_cluster_set_speed.update(CS, _enabled, self.update_speed_limit_assist_pre_active_confirmed)
+    # End BluePilot
 
     if CS.cruiseState.available:
       if not self.CP.pcmCruise or (not self.CP_SP.pcmCruiseSpeed and _enabled):
         # if stock cruise is completely disabled, then we can use our own set speed logic
         self._update_v_cruise_non_pcm(CS, _enabled, is_metric)
+        # BluePilot: take the truck's set speed
+        if bp_follow:
+          self.v_cruise_kph = CS.cruiseState.speedCluster * CV.MS_TO_KPH
+        # End BluePilot
         self.update_speed_limit_assist_v_cruise_non_pcm()
         self.v_cruise_cluster_kph = self.v_cruise_kph
       else:

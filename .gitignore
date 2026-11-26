@@ -101,9 +101,16 @@ AGENT_INFO/
 PLAN.md
 TASK.md
 CLAUDE.md
+!/CLAUDE.md
 SKILL.md
 
 ### JetBrains ###
 !.idea/customTargets.xml
 !.idea/tools/*
 !.run/*
+
+### BluePilot: local agent docs/tools (gitignored) ###
+bluepilot/agent_info/
+bluepilot/agent_tools/
+bluepilot/local_files/
+tools/jotpluggler/layouts/Path_Angle_Analysis.json
