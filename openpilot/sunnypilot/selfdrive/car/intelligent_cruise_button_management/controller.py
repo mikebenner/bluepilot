@@ -9,6 +9,7 @@ from opendbc.car.structs import car
 from opendbc.car import structs, apply_hysteresis
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_CTRL
+from openpilot.selfdrive.car.cruise import is_pcm_code  # BluePilot
 from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management.helpers import get_minimum_set_speed
 from openpilot.sunnypilot.selfdrive.car.cruise_ext import CRUISE_BUTTON_TIMER, update_manual_button_timers
 
@@ -92,6 +93,10 @@ class IntelligentCruiseButtonManagement:
     # is not something to chase. Hold the cluster where it is: no presses either way.
     MAX_REASONABLE_TARGET = 145 if self.is_metric else 90
     if self.v_target >= MAX_REASONABLE_TARGET or self.v_target == 0:
+      self.v_target = self.v_cruise_cluster
+    # BluePilot: nor is a cluster that shows no set speed: 0, or one of Ford's codes (is_pcm_code). Hold: no presses
+    # either way until it shows a set speed again, including a raise already under way.
+    if CS.cruiseState.speedCluster == 0 or is_pcm_code(CS):
       self.v_target = self.v_cruise_cluster
 
     # BluePilot: engage guard. For ENGAGE_GUARD_TIME after the PCM engages, the target is capped at

@@ -25,6 +25,11 @@ SendButtonState = custom.IntelligentCruiseButtonManagement.SendButtonState
 SpeedLimitAssistState = custom.LongitudinalPlanSP.SpeedLimit.AssistState
 
 
+def _stored_ms(limit_mph: float) -> float:
+  """A limit as the cruise helper stores it (tenths of a km/h), which is what auto-confirm Speed Limit Assist targets."""
+  return round(limit_mph * CV.MPH_TO_KPH, 1) * CV.KPH_TO_MS
+
+
 def _setup(car_name, op_long: bool, icbm: bool):
   params = Params()
   params.put_bool("IntelligentCruiseButtonManagement", icbm)
@@ -236,7 +241,7 @@ class TestSpeedLimitAssistAutoConfirm:
     self._step(sla, limit_mph, set_mph=30)
     assert sla.state in ACTIVE_STATES
     assert SpeedLimitAssistState.preActive not in self.states
-    assert sla.output_v_target == pytest.approx(limit_mph * CV.MPH_TO_MS)
+    assert sla.output_v_target == pytest.approx(_stored_ms(limit_mph))
 
   def test_new_limit_below_50_applies_without_a_press(self):
     sla = self._sla()
@@ -244,7 +249,7 @@ class TestSpeedLimitAssistAutoConfirm:
     self._step(sla, 45, set_mph=25)
     assert sla.state in ACTIVE_STATES
     assert SpeedLimitAssistState.preActive not in self.states
-    assert sla.output_v_target == pytest.approx(45 * CV.MPH_TO_MS)
+    assert sla.output_v_target == pytest.approx(_stored_ms(45))
 
   def test_manual_set_speed_change_holds_until_next_limit(self):
     sla = self._sla()
@@ -257,6 +262,106 @@ class TestSpeedLimitAssistAutoConfirm:
     self._step(sla, 35, set_mph=52)            # a new limit takes over again
     assert sla.state in ACTIVE_STATES
     assert SpeedLimitAssistState.preActive not in self.states
+
+  def _activate(self, sla, limit_mph, set_mph):
+    for _ in range(40):   # the 0.5 s guard after engaging, with margin
+      if sla.state in ACTIVE_STATES:
+        return
+      self._step(sla, limit_mph, set_mph=set_mph, frames=1)
+    assert sla.state in ACTIVE_STATES, self.states
+
+  def _sample(self, sla, posted_mph, final_mph, has_limit, set_mph):
+    """One planner sample with the resolver's current (posted) and retained (final) limits given separately."""
+    sla.update(True, False, set_mph * CV.MPH_TO_MS, 0., set_mph * CV.MPH_TO_MS, posted_mph * CV.MPH_TO_MS,
+               final_mph * CV.MPH_TO_MS, has_limit, 0., EventsSP())
+    sla.enabled = True
+    self.states.append(sla.state)
+
+  def test_a_new_limit_on_the_sample_after_a_write_applies(self):
+    # the sample after Speed Limit Assist's own write shows that write as a set speed change; a new limit arriving on
+    # that same sample was marked as seen and lost, the state going inactive with the old limit as the target
+    sla = self._sla()
+    self._activate(sla, 66, set_mph=50)
+    self._step(sla, 44, set_mph=66, frames=1)   # the 66 written, and a new 44 limit, on one sample
+    assert sla.state in ACTIVE_STATES
+    assert sla.output_v_target == pytest.approx(_stored_ms(44))
+    self._step(sla, 44, set_mph=44)
+    assert sla.state in ACTIVE_STATES
+
+  def test_a_press_on_the_sample_a_limit_source_drops_out_holds(self):
+    # the posted limit drops to 0 (the resolver keeps the last final limit) on the sample a driver's Set+ shows: the
+    # driver's set speed holds, as on the base (no new limit to write)
+    sla = self._sla()
+    self._activate(sla, 55, set_mph=55)
+    self._sample(sla, 55, 55, True, set_mph=55)
+    self._sample(sla, 0, 55, True, set_mph=60)
+    assert sla.state == SpeedLimitAssistState.inactive
+
+  def test_a_press_on_the_sample_a_new_limit_arrives_holds(self):
+    # a driver's Set- and a new, higher limit on one sample: the driver's set speed holds, as on the base
+    sla = self._sla()
+    self._activate(sla, 44, set_mph=44)
+    self._sample(sla, 44, 44, True, set_mph=44)
+    self._sample(sla, 71, 71, True, set_mph=43)
+    assert sla.state == SpeedLimitAssistState.inactive
+
+  def _samples_to_leave_disabled(self, sla, change_at, unset_until=0):
+    """Engaged under a 66 mph limit, openpilot's target unset for the first unset_until samples (reading 145 km/h, as
+    the planner flags it) and 50 mph after, changing to 49 on sample change_at (None: never): samples until Speed Limit
+    Assist leaves its disabled state."""
+    for i in range(40):
+      sla.v_cruise_unset = i < unset_until
+      set_mph = 145 * CV.KPH_TO_MPH if i < unset_until else 49 if change_at is not None and i >= change_at else 50
+      self._sample(sla, 60, 66, True, set_mph=set_mph)
+      if sla.state != SpeedLimitAssistState.disabled:
+        return i
+    return None
+
+  def test_the_guard_keeps_its_timing_for_an_engage_that_begins_unset(self):
+    # the set speed showing at the engage: a change in the 0.5 s after it restarts the guard, as on the base. The
+    # target unset at the engage and taking the PCM's set speed two samples later, then a press: neither restarts it,
+    # which is the timing the base has there (its target stays unset and reads the same on every sample)
+    quiet = self._samples_to_leave_disabled(self._sla(), None)
+    assert quiet is not None
+    assert self._samples_to_leave_disabled(self._sla(), 3) == quiet + 3
+    assert self._samples_to_leave_disabled(self._sla(), None, unset_until=2) == quiet
+    assert self._samples_to_leave_disabled(self._sla(), 5, unset_until=2) == quiet
+
+  def test_the_planner_tells_speed_limit_assist_the_target_is_unset(self):
+    # through LongitudinalPlannerSP.update_targets: an unset target (255 km/h) and a real 145 km/h one read the same
+    # after the planner's clip; only the first is an engage that begins unset
+    from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
+    CI, _ = _setup(FORD.FORD_EXPEDITION_MK4, op_long=True, icbm=True)
+    for v_cruise_cluster, unset in ((255., True), (145., False)):
+      planner = LongitudinalPlannerSP(CI.CP, CI.CP_SP, None)
+      planner.sla.enabled = True
+      planner.scc.update = lambda *a, **k: None
+      planner.resolver.update = lambda *a, **k: None
+      planner.resolver.distance = 0.
+      sm = {"carState": _Obj(vCruiseCluster=v_cruise_cluster), "carControl": _Obj(enabled=True, cruiseControl=_Obj(override=False))}
+      planner.update_targets(sm, 20., 0., 20.)
+      assert planner.sla.v_cruise_unset is unset
+      assert planner.sla.engaged_unset is unset
+
+  def test_a_new_lower_limit_on_the_sample_of_a_press_applies(self):
+    # a driver's Set- and a new limit under the set speed it now shows, on one sample: the limit is applied (active,
+    # the helper writes it); a higher one does not override the press (test_a_press_on_the_sample_a_new_limit_arrives_holds)
+    sla = self._sla()
+    self._activate(sla, 82.5, set_mph=62)
+    self._sample(sla, 75, 82.5, True, set_mph=83)     # its own write showing
+    assert sla.state in ACTIVE_STATES
+    self._sample(sla, 50, 55, True, set_mph=80)       # a Set- repeat and a 50 mph sign together
+    assert sla.state in ACTIVE_STATES
+    assert sla.output_v_target == pytest.approx(_stored_ms(55))
+
+  def test_a_limit_under_the_minimum_then_a_new_one_applies(self):
+    # a 15 mph posted limit (16.5 final) is written as openpilot's 20 mph minimum; a new 35 (38.5) on the sample that
+    # write shows is applied
+    sla = self._sla()
+    self._activate(sla, 16.5, set_mph=25)
+    self._sample(sla, 38.5 / 1.1, 38.5, True, set_mph=20)
+    assert sla.state in ACTIVE_STATES
+    assert sla.output_v_target == pytest.approx(_stored_ms(38.5))
 
   def test_no_limit_means_not_active(self):
     sla = self._sla()
@@ -283,7 +388,7 @@ class TestSignToClusterChain:
   """Cruise helper + Speed Limit Assist + ICBM stepped together the way card, plannerd and selfdrived run
   them, with a simulated Ford cluster that moves 1 mph per button press."""
 
-  def _drive(self, limits_mph, engage_mph=30, seconds_per_limit=12):
+  def _drive(self, limits_mph, engage_mph=30, seconds_per_limit=12, switch_after_write=False):
     from opendbc.car.structs import car
     from openpilot.selfdrive.car.cruise import VCruiseHelper, V_CRUISE_INITIAL
     CI, _ = _setup(FORD.FORD_EXPEDITION_MK4, op_long=True, icbm=True)
@@ -295,9 +400,15 @@ class TestSignToClusterChain:
     cluster_mph = engage_mph   # the PCM's own setpoint, as shown on the cluster
     enabled_prev = False
     log = []
-    for limit_mph in limits_mph:
+    schedule = list(limits_mph)
+    written = False
+    for i, limit_mph in enumerate(schedule):
       limit = limit_mph * CV.MPH_TO_MS
       for frame in range(seconds_per_limit * 100):
+        # switch_after_write: the first limit lasts only until openpilot's set speed shows its write, and the next one
+        # arrives on the planner sample after that
+        if switch_after_write and i == 0 and written and frame % 5 == 0:
+          break
         CS = car.CarState.new_message()
         CS.vEgo = engage_mph * CV.MPH_TO_MS
         CS.cruiseState.available = True
@@ -308,6 +419,7 @@ class TestSignToClusterChain:
         # plannerd (20 Hz): Speed Limit Assist sees openpilot's own set speed
         if frame % 5 == 0:
           v_cruise_ms = min(helper.v_cruise_cluster_kph, 145) * CV.KPH_TO_MS
+          sla.v_cruise_unset = helper.v_cruise_cluster_kph > 145   # as the planner sets it
           sla.update(True, False, CS.vEgo, 0., v_cruise_ms, limit, limit, True, 0., EventsSP())
           sla.enabled = True
           lp_sp = custom.LongitudinalPlanSP.new_message()
@@ -319,6 +431,7 @@ class TestSignToClusterChain:
         # card (100 Hz)
         helper.update_speed_limit_assist(False, lp_sp)
         helper.update_v_cruise(CS, True, False)
+        written = written or round(helper.v_cruise_cluster_kph * CV.KPH_TO_MPH) == round(limit_mph)
         if not enabled_prev:
           helper.initialize_v_cruise(CS, V_CRUISE_INITIAL)
         enabled_prev = True
@@ -332,6 +445,12 @@ class TestSignToClusterChain:
             cluster_mph -= 1
       log.append((limit_mph, round(helper.v_cruise_kph * CV.KPH_TO_MPH), cluster_mph, sla.state))
     return log
+
+  def test_a_limit_change_right_after_a_write_reaches_the_cluster(self):
+    # the posted limit changes on the planner sample right after openpilot's set speed first shows Speed Limit Assist's
+    # write: the new limit is still applied and the truck's cluster is walked to it
+    log = self._drive([66, 44], engage_mph=50, seconds_per_limit=12, switch_after_write=True)
+    assert log[-1][1:3] == (44, 44), log[-1]
 
   def test_cluster_follows_each_limit_with_no_driver_input(self):
     log = self._drive([45, 65, 25, 35])
