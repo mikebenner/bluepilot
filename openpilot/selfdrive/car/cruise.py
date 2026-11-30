@@ -55,8 +55,8 @@ class VCruiseHelper(VCruiseHelperSP):
     # BluePilot: with ICBM on a Ford the target follows the cluster set speed at engage and after a driver press
     # expedition-sp: not under openpilot longitudinal with ICBM, where the truck's own set-speed handling
     # (pcm_owns_target) decides the target instead. Both acting changed the target at every engage.
-    op_long_icbm = CP.openpilotLongitudinalControl and icbm_with_op_long(CP)
-    self.bp_cluster_set_speed = ClusterSetSpeedBP() if is_bluepilot() and follows_cluster(CP, CP_SP) and not op_long_icbm else None
+    self.op_long_icbm = CP.openpilotLongitudinalControl and icbm_with_op_long(CP)
+    self.bp_cluster_set_speed = ClusterSetSpeedBP() if is_bluepilot() and follows_cluster(CP, CP_SP) and not self.op_long_icbm else None
     # BluePilot: see pcm_owns_target
     self.pcm_target = False
     self.pcm_settle = 0
@@ -82,9 +82,10 @@ class VCruiseHelper(VCruiseHelperSP):
       if not self.CP.pcmCruise or (not self.CP_SP.pcmCruiseSpeed and _enabled):
         # if stock cruise is completely disabled, then we can use our own set speed logic
         # BluePilot: on a car whose PCM holds the set speed, the target can be the PCM's for a while (see pcm_owns_target)
-        # expedition-sp: only where ClusterSetSpeedBP is off (ICBM under openpilot longitudinal); elsewhere 7.1's own
-        # follow-the-cluster logic runs alone, as on BluePilot 7.1.
-        if not (self.CP.pcmCruise and self.bp_cluster_set_speed is None and self.pcm_owns_target(CS, is_metric)):
+        # expedition-sp: only with ICBM under openpilot longitudinal (Ford), the case it was built and reviewed for, where
+        # ClusterSetSpeedBP is off; every other car keeps BluePilot 7.1's behaviour (its own cluster follower on a Ford
+        # with stock ACC, sunnypilot's on other brands).
+        if not (self.CP.pcmCruise and self.op_long_icbm and self.pcm_owns_target(CS, is_metric)):
           self._update_v_cruise_non_pcm(CS, _enabled, is_metric)
         # BluePilot: take the truck's set speed
         if bp_follow:
@@ -104,8 +105,8 @@ class VCruiseHelper(VCruiseHelperSP):
           self.v_cruise_cluster_kph = -1
         # BluePilot: with ICBM (pcmCruise, not pcmCruiseSpeed) this target is the one openpilot keeps once engaged: the
         # same value an engage would take (pcm_set_speed), and no target or shown set speed for a code such as Ford's
-        # Unknown/Fault. expedition-sp: only where ClusterSetSpeedBP is off, as in update_v_cruise's engaged branch
-        elif self.CP.pcmCruise and not self.CP_SP.pcmCruiseSpeed and self.bp_cluster_set_speed is None:
+        # Unknown/Fault. expedition-sp: only with ICBM under openpilot longitudinal, as in the engaged branch above
+        elif self.CP.pcmCruise and not self.CP_SP.pcmCruiseSpeed and self.op_long_icbm:
           set_speed = self.pcm_set_speed(CS, is_metric)
           self.v_cruise_kph = set_speed if set_speed is not None else V_CRUISE_UNSET
           if is_pcm_code(CS):
