@@ -6,6 +6,8 @@ See the LICENSE.md file in the root directory for more details.
 """
 from functools import cache
 
+import numpy as np
+
 from openpilot.cereal import custom
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
@@ -47,10 +49,13 @@ def set_speed_target(CS, LP_SP) -> float:
   set speed a Ford's PCM delivers only part of the acceleration openpilot asks for on the way out of the curve.
   So while a curve target leads the plan, the cluster stays at openpilot's set speed, or Speed Limit Assist's
   target when that is lower. Any other plan target is used as it is.
+
+  The set speed is taken through the same 32-bit float the plan's own target is sent as: a set speed that falls on
+  a half (54.5 km/h) otherwise rounds to a different cluster value in a curve than on the straight before it.
   """
   if LP_SP.longitudinalPlanSource not in CURVE_SOURCES:
     return LP_SP.vTarget
-  target = CS.vCruise * CV.KPH_TO_MS
+  target = float(np.float32(CS.vCruise * CV.KPH_TO_MS))
   assist = LP_SP.speedLimit.assist
   if assist.active and assist.vTarget > 0:
     target = min(target, assist.vTarget)

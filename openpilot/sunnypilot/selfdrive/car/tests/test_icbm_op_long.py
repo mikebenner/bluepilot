@@ -304,6 +304,37 @@ class TestCurveTargetsLeaveTheClusterAlone(OpenpilotTestCase):
     assert icbm.v_target == 50
     assert set(buttons) == {SendButtonState.none}
 
+  def test_entering_and_leaving_a_curve_presses_nothing_at_any_set_speed(self):
+    """Real messages, as selfdrived reads them: the plan's target is a 32-bit float, and a set speed on a half
+    (54.5 km/h, a 50 km/h sign plus 9%) rounded to 55 on the straight and 54 in the curve."""
+    from opendbc.car.structs import car
+    CI, _ = _setup(FORD.FORD_EXPEDITION_MK4, op_long=True, icbm=True)
+    checked = 0
+    for metric in (True, False):
+      for set_kph in (t / 10 for t in range(330, 1300)):
+        icbm = IntelligentCruiseButtonManagement(CI.CP, CI.CP_SP)
+        icbm.is_metric = metric
+        CS = car.CarState.new_message()
+        CS.vCruise = set_kph
+        CS.vEgo = CS.cruiseState.speed = CS.cruiseState.speedCluster = set_kph * CV.KPH_TO_MS
+        CS.cruiseState.available = CS.cruiseState.enabled = True
+        CS = CS.as_reader()
+        straight = custom.LongitudinalPlanSP.new_message()
+        straight.vTarget = CS.vCruise * CV.KPH_TO_MS   # as the planner computes its cruise target
+        straight.longitudinalPlanSource = "cruise"
+        curve = custom.LongitudinalPlanSP.new_message()
+        curve.vTarget = 8.
+        curve.longitudinalPlanSource = "sccVision"
+        icbm.update_calculations(CS, straight.as_reader())
+        icbm.engage_guard_timer = 0   # past the guard that follows engagement
+        icbm.update_calculations(CS, straight.as_reader())
+        on_the_straight = icbm.v_target
+        icbm.update_calculations(CS, curve.as_reader())
+        assert icbm.v_target == on_the_straight, (metric, set_kph, on_the_straight, icbm.v_target)
+        assert on_the_straight == round(straight.as_reader().vTarget * (CV.MS_TO_KPH if metric else CV.MS_TO_MPH)), (metric, set_kph)
+        checked += 1
+    assert checked == 2 * 970
+
   def test_stock_acc_still_follows_a_curve_target(self):
     # there the car's own ACC drives to the cluster set speed, so the cluster has to come down for the curve
     icbm, buttons = self._buttons(_plan(29, "sccVision"), op_long=False)
