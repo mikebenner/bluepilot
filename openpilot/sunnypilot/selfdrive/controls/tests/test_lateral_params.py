@@ -154,12 +154,40 @@ class TestHudAudibleAlert(OpenpilotTestCase):
       ss.selfdriveState.alertSound = name
       CC = structs.CarControl.new_message()
       CC.hudControl.audibleAlert = ControlsExt.hud_audible_alert(ss.as_reader().selfdriveState.alertSound)
-      self.assertEqual(str(CC.hudControl.audibleAlert), name if name in car_sounds else "none")
+      expected = "warningImmediate" if name.startswith("warningImmediate") else (name if name in car_sounds else "none")
+      self.assertEqual(str(CC.hudControl.audibleAlert), expected)
+
+  def test_only_the_sounds_the_car_has_no_use_for_become_none(self):
+    """A sound renamed on one side must not drop out silently: the names that map to none are listed here."""
+    import openpilot.cereal.messaging as messaging
+    from openpilot.cereal import log
+    dropped = set()
+    for name in log.SelfdriveState.AudibleAlert.schema.enumerants:
+      ss = messaging.new_message('selfdriveState')
+      ss.selfdriveState.alertSound = name
+      if ControlsExt.hud_audible_alert(ss.as_reader().selfdriveState.alertSound) == "none":
+        dropped.add(name)
+    self.assertEqual(dropped, {"none", "preAlert", "complete"})
+
+  def test_both_immediate_warnings_are_the_cars_critical_wheel_alert(self):
+    """A controls mismatch and a distracted driver's last warning: high vibration and the cluster's chime."""
+    import openpilot.cereal.messaging as messaging
+    from opendbc.car import structs
+    from opendbc.sunnypilot.car.ford.bluepilot import wheel_alert_ext
+    for name in ("warningImmediateSystem", "warningImmediateUser", "warningSoft"):
+      with self.subTest(sound=name):
+        ss = messaging.new_message('selfdriveState')
+        ss.selfdriveState.alertSound = name
+        CC = structs.CarControl.new_message()
+        CC.hudControl.visualAlert = "steerRequired"
+        CC.hudControl.audibleAlert = ControlsExt.hud_audible_alert(ss.as_reader().selfdriveState.alertSound)
+        level, _ = wheel_alert_ext.wanted(CC.hudControl.as_reader())
+        self.assertEqual(level, wheel_alert_ext.CRITICAL)
 
   def test_a_number_without_a_name_becomes_none(self):
     """Seen in a real drive log: reading such a value's name raises RuntimeError("Member was null")."""
     import openpilot.cereal.messaging as messaging
-    for raw in (11, 200, 65535):
+    for raw in (12, 200, 65535):
       ss = messaging.new_message('selfdriveState')
       ss.selfdriveState.alertSound = raw
       self.assertEqual(ControlsExt.hud_audible_alert(ss.as_reader().selfdriveState.alertSound), "none")

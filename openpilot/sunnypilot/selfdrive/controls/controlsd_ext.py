@@ -22,8 +22,12 @@ from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_v0 import Lat
 BP_PARAMS_REFRESH_PERIOD = 0.5  # seconds
 # hudControl.audibleAlert and selfdriveState.alertSound are different enums: selfdriveState's number -> the
 # name hudControl has for the same sound
-HUD_SOUND_BY_RAW = {raw: name for name, raw in log.SelfdriveState.AudibleAlert.schema.enumerants.items()
-                    if name in structs.CarControl.HUDControl.AudibleAlert.schema.enumerants}
+HUD_SOUNDS = structs.CarControl.HUDControl.AudibleAlert.schema.enumerants
+# selfdriveState split its immediate warning in two (who has to act: the system's fault, or the driver's
+# attention); hudControl still has the one, and the car treats both as its most urgent alert
+HUD_SOUND_NAMES = {"warningImmediateSystem": "warningImmediate", "warningImmediateUser": "warningImmediate"}
+HUD_SOUND_BY_RAW = {raw: HUD_SOUND_NAMES.get(name, name) for name, raw in log.SelfdriveState.AudibleAlert.schema.enumerants.items()
+                    if HUD_SOUND_NAMES.get(name, name) in HUD_SOUNDS}
 
 
 class ControlsExt(ModelStateBase):

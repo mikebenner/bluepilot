@@ -751,7 +751,8 @@ class SelfdriveD:
 
 def main():
   # core 6, not 4: with card and controlsd also on 4 a Ford used all of that core, which starved
-  # the kernel's per-core worker and stalled disk writes issued from it. Core 6 only has camerad.
+  # the kernel's per-core worker and stalled disk writes issued from it. Core 6 also has camerad, plannerd
+  # and radard: with selfdrived about 40% of the core in all, as each measured on a 2023 Expedition.
   config_realtime_process(6, Priority.CTRL_HIGH)
   s = SelfdriveD()
   s.run()
