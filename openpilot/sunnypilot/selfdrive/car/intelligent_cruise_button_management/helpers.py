@@ -6,7 +6,12 @@ See the LICENSE.md file in the root directory for more details.
 """
 from functools import cache
 
+from openpilot.cereal import custom
+from openpilot.common.constants import CV
 from openpilot.common.params import Params
+
+LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
+CURVE_SOURCES = (LongitudinalPlanSource.sccVision, LongitudinalPlanSource.sccMap)
 
 
 def get_minimum_set_speed(is_metric: bool) -> int:
@@ -32,3 +37,21 @@ def icbm_manages_set_speed_with_op_long(brand: str, op_long: bool) -> bool:
   For callers that only have CarParams. The ICBM toggle is offroad-only, so one read per process is enough.
   """
   return op_long and brand == "ford" and Params().get_bool("IntelligentCruiseButtonManagement")
+
+
+def set_speed_target(CS, LP_SP) -> float:
+  """BluePilot: the speed (m/s) the PCM's set speed is walked to under openpilot longitudinal.
+
+  The PCM's set speed is only a ceiling there: openpilot slows for a curve through its own acceleration command.
+  Walking the cluster down to a Smart Cruise Control curve target and back up adds nothing to that, and near its
+  set speed a Ford's PCM delivers only part of the acceleration openpilot asks for on the way out of the curve.
+  So while a curve target leads the plan, the cluster stays at openpilot's set speed, or Speed Limit Assist's
+  target when that is lower. Any other plan target is used as it is.
+  """
+  if LP_SP.longitudinalPlanSource not in CURVE_SOURCES:
+    return LP_SP.vTarget
+  target = CS.vCruise * CV.KPH_TO_MS
+  assist = LP_SP.speedLimit.assist
+  if assist.active and assist.vTarget > 0:
+    target = min(target, assist.vTarget)
+  return target

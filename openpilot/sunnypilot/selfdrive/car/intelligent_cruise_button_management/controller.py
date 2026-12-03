@@ -10,7 +10,7 @@ from opendbc.car import structs, apply_hysteresis
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.car.cruise import is_pcm_code  # BluePilot
-from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management.helpers import get_minimum_set_speed
+from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management.helpers import get_minimum_set_speed, set_speed_target
 from openpilot.sunnypilot.selfdrive.car.cruise_ext import CRUISE_BUTTON_TIMER, update_manual_button_timers
 
 LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
@@ -78,7 +78,10 @@ class IntelligentCruiseButtonManagement:
       self.engage_guard_timer = max(0, self.engage_guard_timer - 1)
     self.cruise_enabled_prev = cruise_enabled
 
-    self.v_target_ms_last = apply_hysteresis(LP_SP.vTarget, self.v_target_ms_last, HYST_GAP * ms_conv)
+    # BluePilot: under openpilot longitudinal a curve target does not move the cluster (see set_speed_target)
+    v_target_ms = set_speed_target(CS, LP_SP) if self.CP.openpilotLongitudinalControl else LP_SP.vTarget
+    # End BluePilot
+    self.v_target_ms_last = apply_hysteresis(v_target_ms, self.v_target_ms_last, HYST_GAP * ms_conv)
 
     self.v_target = round(self.v_target_ms_last * speed_conv)
     self.v_cruise_min = get_minimum_set_speed(self.is_metric)

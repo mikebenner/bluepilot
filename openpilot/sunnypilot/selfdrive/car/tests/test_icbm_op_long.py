@@ -127,9 +127,21 @@ class _Obj:
     self.__dict__.update(kw)
 
 
-def _cs(v_ego_mph, cluster_mph):
-  return _Obj(vEgo=v_ego_mph * CV.MPH_TO_MS, buttonEvents=[],
+def _cs(v_ego_mph, cluster_mph, set_mph=None):
+  """set_mph: openpilot's own set speed (carState.vCruise), the cluster's when not given."""
+  return _Obj(vEgo=v_ego_mph * CV.MPH_TO_MS, buttonEvents=[], vCruise=(cluster_mph if set_mph is None else set_mph) * CV.MPH_TO_KPH,
               cruiseState=_Obj(available=True, enabled=True, speedCluster=cluster_mph * CV.MPH_TO_MS))
+
+
+def _plan(target_mph, source="cruise", assist_mph=None):
+  """longitudinalPlanSP with this target and the source that set it; assist_mph: Speed Limit Assist active at that speed."""
+  lp_sp = custom.LongitudinalPlanSP.new_message()
+  lp_sp.vTarget = target_mph * CV.MPH_TO_MS
+  lp_sp.longitudinalPlanSource = source
+  if assist_mph is not None:
+    lp_sp.speedLimit.assist.active = True
+    lp_sp.speedLimit.assist.vTarget = assist_mph * CV.MPH_TO_MS
+  return lp_sp
 
 
 _CC = _Obj(enabled=True, cruiseControl=_Obj(override=False, cancel=False, resume=False))
@@ -142,7 +154,7 @@ class TestIcbmRaisesSetSpeed(OpenpilotTestCase):
   def _run(self, v_ego_mph, cluster_mph, target_mph, frames=500):
     CI, _ = _setup(FORD.FORD_EXPEDITION_MK4, op_long=True, icbm=True)
     icbm = IntelligentCruiseButtonManagement(CI.CP, CI.CP_SP)
-    lp_sp = _Obj(vTarget=target_mph * CV.MPH_TO_MS)
+    lp_sp = _plan(target_mph)
     buttons = []
     for _ in range(frames):
       icbm.run(_cs(v_ego_mph, cluster_mph), _CC, lp_sp, False)
@@ -163,7 +175,7 @@ class TestIcbmRaisesSetSpeed(OpenpilotTestCase):
   @_parametrize("engage_mph, target_mph, capped_at", [(25, 28, 28), (25, 30, 30), (25, 31, 30), (25, 72, 30), (0, 40, 5)])
   def test_engage_guard_caps_the_target_then_lifts(self, engage_mph, target_mph, capped_at):
     icbm, guard_frames = self._controller()
-    lp_sp = _Obj(vTarget=target_mph * CV.MPH_TO_MS)
+    lp_sp = _plan(target_mph)
     cluster = max(engage_mph, 1)
     for _ in range(guard_frames - 1):
       icbm.run(_cs(engage_mph, cluster), _CC, lp_sp, False)
@@ -177,7 +189,7 @@ class TestIcbmRaisesSetSpeed(OpenpilotTestCase):
   def test_engage_guard_survives_carcontrol_enabling_late(self):
     # the PCM reports engaged before carControl.enabled follows; the guard must still be running after
     icbm, guard_frames = self._controller()
-    lp_sp = _Obj(vTarget=72 * CV.MPH_TO_MS)
+    lp_sp = _plan(72)
     cc_late = _Obj(enabled=False, cruiseControl=_Obj(override=False, cancel=False, resume=False))
     for _ in range(20):
       icbm.run(_cs(25, 25), cc_late, lp_sp, False)
@@ -189,10 +201,10 @@ class TestIcbmRaisesSetSpeed(OpenpilotTestCase):
   def test_engage_guard_holds_a_target_that_jumps_mid_ramp(self):
     icbm, _ = self._controller()
     for _ in range(100):
-      icbm.run(_cs(25, 25), _CC, _Obj(vTarget=28 * CV.MPH_TO_MS), False)
+      icbm.run(_cs(25, 25), _CC, _plan(28), False)
     assert icbm.cruise_button == SendButtonState.increase
     for _ in range(50):
-      icbm.run(_cs(25, 27), _CC, _Obj(vTarget=72 * CV.MPH_TO_MS), False)
+      icbm.run(_cs(25, 27), _CC, _plan(72), False)
       assert icbm.v_target == 30
 
   def test_engage_guard_never_lowers_a_higher_cluster(self):
@@ -200,13 +212,13 @@ class TestIcbmRaisesSetSpeed(OpenpilotTestCase):
     icbm, guard_frames = self._controller()
     buttons = []
     for _ in range(guard_frames + 100):
-      icbm.run(_cs(30, 65), _CC, _Obj(vTarget=65 * CV.MPH_TO_MS), False)
+      icbm.run(_cs(30, 65), _CC, _plan(65), False)
       buttons.append(icbm.cruise_button)
     assert set(buttons) == {SendButtonState.none}
 
   def test_engage_guard_survives_override_and_restarts_on_re_engage(self):
     icbm, guard_frames = self._controller()
-    lp_sp = _Obj(vTarget=72 * CV.MPH_TO_MS)
+    lp_sp = _plan(72)
     cc_override = _Obj(enabled=True, cruiseControl=_Obj(override=True, cancel=False, resume=False))
     for _ in range(50):
       icbm.run(_cs(25, 25), _CC, lp_sp, False)
@@ -242,6 +254,61 @@ class TestIcbmRaisesSetSpeed(OpenpilotTestCase):
   def test_no_increase_from_unset_cluster(self):
     _, buttons = self._run(25, 0, 50)
     assert SendButtonState.increase not in buttons
+
+
+class TestCurveTargetsLeaveTheClusterAlone(OpenpilotTestCase):
+  """Under openpilot longitudinal the PCM's set speed is a ceiling, and openpilot slows for a curve with its own
+  acceleration command. A Smart Cruise Control curve target walked the cluster 44 -> 29 -> 50 in 6 s on a drive."""
+
+  def _buttons(self, plan, cluster_mph=50, set_mph=50, v_ego_mph=40, op_long=True, frames=500):
+    CI, _ = _setup(FORD.FORD_EXPEDITION_MK4, op_long=op_long, icbm=True)
+    icbm = IntelligentCruiseButtonManagement(CI.CP, CI.CP_SP)
+    buttons = []
+    for _ in range(frames):
+      icbm.run(_cs(v_ego_mph, cluster_mph, set_mph), _CC, plan, False)
+      buttons.append(icbm.cruise_button)
+    return icbm, buttons
+
+  @_parametrize("source", ["sccVision", "sccMap"])
+  def test_a_curve_target_presses_nothing(self, source):
+    icbm, buttons = self._buttons(_plan(29, source))
+    assert icbm.v_target == 50
+    assert set(buttons) == {SendButtonState.none}
+
+  @_parametrize("source", ["sccVision", "sccMap"])
+  def test_a_cluster_left_low_is_walked_back_to_the_set_speed_in_the_curve(self, source):
+    icbm, buttons = self._buttons(_plan(29, source), cluster_mph=44)
+    assert icbm.v_target == 50
+    assert buttons[-1] == SendButtonState.increase and SendButtonState.decrease not in buttons
+
+  def test_speed_limit_assist_still_moves_the_cluster_in_a_curve(self):
+    icbm, buttons = self._buttons(_plan(29, "sccVision", assist_mph=45))
+    assert icbm.v_target == 45
+    assert buttons[-1] == SendButtonState.decrease
+
+  def test_an_inactive_speed_limit_assist_target_is_ignored_in_a_curve(self):
+    plan = _plan(29, "sccVision")
+    plan.speedLimit.assist.vTarget = 35 * CV.MPH_TO_MS   # a target left from before, not active
+    icbm, buttons = self._buttons(plan)
+    assert icbm.v_target == 50
+    assert set(buttons) == {SendButtonState.none}
+
+  @_parametrize("source, target_mph", [("cruise", 42), ("speedLimitAssist", 35)])
+  def test_the_set_speed_and_a_limit_move_the_cluster_as_before(self, source, target_mph):
+    icbm, buttons = self._buttons(_plan(target_mph, source), set_mph=target_mph)
+    assert icbm.v_target == target_mph
+    assert buttons[-1] == SendButtonState.decrease
+
+  def test_an_unset_set_speed_in_a_curve_holds_the_cluster(self):
+    icbm, buttons = self._buttons(_plan(29, "sccVision"), set_mph=255 * CV.KPH_TO_MPH)
+    assert icbm.v_target == 50
+    assert set(buttons) == {SendButtonState.none}
+
+  def test_stock_acc_still_follows_a_curve_target(self):
+    # there the car's own ACC drives to the cluster set speed, so the cluster has to come down for the curve
+    icbm, buttons = self._buttons(_plan(29, "sccVision"), op_long=False)
+    assert icbm.v_target == 29
+    assert buttons[-1] == SendButtonState.decrease
 
 
 class TestSpeedLimitAssistAutoConfirm(OpenpilotTestCase):
