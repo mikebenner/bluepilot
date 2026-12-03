@@ -10,7 +10,7 @@ Draws the retro scene around the (green) model road rendered by ModelRendererBP:
 Enabled via the BPRadRacerTheme param. Purely visual — no control-path impact.
 """
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -100,6 +100,7 @@ class RadRacerTheme:
 
   def render_background(self, rect: rl.Rectangle, model_renderer):
     self._ensure_loaded()
+    assert self._skyline_tex is not None  # set by _ensure_loaded
 
     horizon_y = self._horizon_y(rect, model_renderer)
     skyline_scroll = self._update_skyline_scroll(rect, model_renderer)
@@ -189,6 +190,7 @@ class RadRacerTheme:
         side = -side
       new_signs.append((d, side))
     self._signs = sorted(new_signs, reverse=True)  # draw far signs first
+    assert self._sign_tex is not None  # set by _ensure_loaded
 
     for d, side in self._signs:
       base = model_renderer._map_to_screen(d, side * SIGN_LATERAL_M, 0.0)
@@ -224,6 +226,7 @@ class RadRacerTheme:
 
   def render_foreground(self, rect: rl.Rectangle, model_renderer, cluster_top: float):
     self._ensure_loaded()
+    assert self._ego_tex is not None  # set by _ensure_loaded
 
     ego_w = self._ego_tex.width * self.EGO_CAR_PX
     ego_h = self._ego_tex.height * self.EGO_CAR_PX
@@ -244,9 +247,11 @@ class RadRacerTheme:
       leads = [radar_state.leadOne, radar_state.leadTwo]
       # Draw the farther lead first so the closer one overlaps it
       order = sorted(range(2), key=lambda i: -(leads[i].dRel if leads[i] and leads[i].present else 0.0))
+      # comma four: upstream's bars are _lead_bars (its _lead_vehicles are the 3X base's, unused there)
+      lead_vehicles = getattr(model_renderer, "_lead_bars", model_renderer._lead_vehicles)
       for i in order:
         lead = leads[i]
-        lv = model_renderer._lead_vehicles[i] if i < len(model_renderer._lead_vehicles) else None
+        lv = lead_vehicles[i] if i < len(lead_vehicles) else None
         if not (lead and lead.present) or lv is None or lead.dRel > LEAD_MAX_DRAW_M:
           continue
         if getattr(lv, "chevron", None):  # 3X: chevron tip x, chevron base y (screen coordinates)
@@ -262,6 +267,7 @@ class RadRacerTheme:
         base_y = min(float(base_y), max_lead_bottom)
         px = float(np.interp(lead.dRel, [5.0, 40.0, 100.0], self.LEAD_SPRITE_PX))
         tex = self._lead_tex[i]
+        assert tex is not None  # set by _ensure_loaded
         w, h = tex.width * px, tex.height * px
         src = rl.Rectangle(0, 0, tex.width, tex.height)
         dst = rl.Rectangle(cx - w / 2, base_y - h, w, h)

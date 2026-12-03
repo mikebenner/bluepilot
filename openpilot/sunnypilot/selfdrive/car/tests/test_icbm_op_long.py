@@ -5,7 +5,8 @@ With ICBM on, openpilot owns the set speed (CP_SP.pcmCruiseSpeed False) even und
 longitudinal, so Speed Limit Assist targets the limit itself instead of asking the driver to park
 the cluster at 70/80 mph. Everything else keeps the stock gating.
 """
-import pytest
+import math
+from openpilot.common.test import OpenpilotTestCase
 
 from openpilot.cereal import custom
 from opendbc.car.car_helpers import interfaces
@@ -23,6 +24,32 @@ from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 
 SendButtonState = custom.IntelligentCruiseButtonManagement.SendButtonState
 SpeedLimitAssistState = custom.LongitudinalPlanSP.SpeedLimit.AssistState
+
+
+def _parametrize(names, values):
+  """Run the test once per case, each as a subTest. Stacks: an outer one runs every case of the inner one."""
+  keys = [n.strip() for n in names.split(",")]
+
+  def wrap(fn):
+    stacked = getattr(fn, "takes_cases", False)
+
+    def test(self, _outer=None):   # a default, so OpenpilotTestCase does not read it as a fixture name
+      for v in values:
+        case = dict(_outer or {}, **dict(zip(keys, v if len(keys) > 1 else (v,), strict=True)))
+        with self.subTest(**case):
+          if stacked:
+            fn(self, _outer=case)
+          else:
+            fn(self, **case)
+    test.__name__ = fn.__name__
+    test.__doc__ = fn.__doc__
+    test.takes_cases = True
+    return test
+  return wrap
+
+
+def _close(a: float, b: float) -> bool:
+  return math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-12)
 
 
 def _stored_ms(limit_mph: float) -> float:
@@ -44,11 +71,11 @@ def _setup(car_name, op_long: bool, icbm: bool):
   return CI, params
 
 
-class TestIcbmOpLong:
-  def teardown_method(self, method):
+class TestIcbmOpLong(OpenpilotTestCase):
+  def tearDown(self):
     Params().remove("IntelligentCruiseButtonManagement")
 
-  @pytest.mark.parametrize("car_name", [FORD.FORD_EXPEDITION_MK4, FORD.FORD_F_150_MK14, FORD.FORD_EXPLORER_MK6])
+  @_parametrize("car_name", [FORD.FORD_EXPEDITION_MK4, FORD.FORD_F_150_MK14, FORD.FORD_EXPLORER_MK6])
   def test_ford_op_long_with_icbm_owns_set_speed(self, car_name):
     CI, params = _setup(car_name, op_long=True, icbm=True)
     assert icbm_with_op_long(CI.CP)
@@ -108,7 +135,7 @@ def _cs(v_ego_mph, cluster_mph):
 _CC = _Obj(enabled=True, cruiseControl=_Obj(override=False, cancel=False, resume=False))
 
 
-class TestIcbmRaisesSetSpeed:
+class TestIcbmRaisesSetSpeed(OpenpilotTestCase):
   """The cluster set speed follows the planner target up, however far it is above the engagement speed,
   once the short guard right after engagement has passed."""
 
@@ -122,7 +149,7 @@ class TestIcbmRaisesSetSpeed:
       buttons.append(icbm.cruise_button)
     return icbm, buttons
 
-  @pytest.mark.parametrize("engage_mph, target_mph", [(25, 28), (25, 50), (25, 72), (45, 72)])
+  @_parametrize("engage_mph, target_mph", [(25, 28), (25, 50), (25, 72), (45, 72)])
   def test_increase_not_capped_by_engagement_speed(self, engage_mph, target_mph):
     icbm, buttons = self._run(engage_mph, engage_mph, target_mph)
     assert icbm.v_target == target_mph
@@ -133,7 +160,7 @@ class TestIcbmRaisesSetSpeed:
     CI, _ = _setup(FORD.FORD_EXPEDITION_MK4, op_long=True, icbm=True)
     return IntelligentCruiseButtonManagement(CI.CP, CI.CP_SP), int(controller.ENGAGE_GUARD_TIME * 100)
 
-  @pytest.mark.parametrize("engage_mph, target_mph, capped_at", [(25, 28, 28), (25, 30, 30), (25, 31, 30), (25, 72, 30), (0, 40, 5)])
+  @_parametrize("engage_mph, target_mph, capped_at", [(25, 28, 28), (25, 30, 30), (25, 31, 30), (25, 72, 30), (0, 40, 5)])
   def test_engage_guard_caps_the_target_then_lifts(self, engage_mph, target_mph, capped_at):
     icbm, guard_frames = self._controller()
     lp_sp = _Obj(vTarget=target_mph * CV.MPH_TO_MS)
@@ -204,8 +231,8 @@ class TestIcbmRaisesSetSpeed:
     _, buttons = self._run(45, 45, 45)
     assert set(buttons) == {SendButtonState.none}
 
-  @pytest.mark.parametrize("bad_target_mph", [0, 90, 200])
-  @pytest.mark.parametrize("engage_mph, cluster_mph", [(25, 25), (30, 70)])
+  @_parametrize("bad_target_mph", [0, 90, 200])
+  @_parametrize("engage_mph, cluster_mph", [(25, 25), (30, 70)])
   def test_invalid_target_holds_the_cluster(self, bad_target_mph, engage_mph, cluster_mph):
     # no presses either way: not up to a bogus target, and not down to the engagement speed
     icbm, buttons = self._run(engage_mph, cluster_mph, bad_target_mph)
@@ -217,7 +244,7 @@ class TestIcbmRaisesSetSpeed:
     assert SendButtonState.increase not in buttons
 
 
-class TestSpeedLimitAssistAutoConfirm:
+class TestSpeedLimitAssistAutoConfirm(OpenpilotTestCase):
   """Ford + ICBM under openpilot longitudinal: the limit is applied with no +/- press, at any speed."""
 
   def _sla(self, icbm=True, car=FORD.FORD_EXPEDITION_MK4):
@@ -234,14 +261,14 @@ class TestSpeedLimitAssistAutoConfirm:
       sla.enabled = True  # params are re-read periodically; keep Assist mode on for the test
       self.states.append(sla.state)
 
-  @pytest.mark.parametrize("limit_mph", [25, 35, 45, 65])
+  @_parametrize("limit_mph", [25, 35, 45, 65])
   def test_first_limit_applies_without_a_press(self, limit_mph):
     sla = self._sla()
     assert sla.auto_confirm
     self._step(sla, limit_mph, set_mph=30)
     assert sla.state in ACTIVE_STATES
     assert SpeedLimitAssistState.preActive not in self.states
-    assert sla.output_v_target == pytest.approx(_stored_ms(limit_mph))
+    assert _close(sla.output_v_target, _stored_ms(limit_mph))
 
   def test_new_limit_below_50_applies_without_a_press(self):
     sla = self._sla()
@@ -249,7 +276,7 @@ class TestSpeedLimitAssistAutoConfirm:
     self._step(sla, 45, set_mph=25)
     assert sla.state in ACTIVE_STATES
     assert SpeedLimitAssistState.preActive not in self.states
-    assert sla.output_v_target == pytest.approx(_stored_ms(45))
+    assert _close(sla.output_v_target, _stored_ms(45))
 
   def test_manual_set_speed_change_holds_until_next_limit(self):
     sla = self._sla()
@@ -284,7 +311,7 @@ class TestSpeedLimitAssistAutoConfirm:
     self._activate(sla, 66, set_mph=50)
     self._step(sla, 44, set_mph=66, frames=1)   # the 66 written, and a new 44 limit, on one sample
     assert sla.state in ACTIVE_STATES
-    assert sla.output_v_target == pytest.approx(_stored_ms(44))
+    assert _close(sla.output_v_target, _stored_ms(44))
     self._step(sla, 44, set_mph=44)
     assert sla.state in ACTIVE_STATES
 
@@ -352,7 +379,7 @@ class TestSpeedLimitAssistAutoConfirm:
     assert sla.state in ACTIVE_STATES
     self._sample(sla, 50, 55, True, set_mph=80)       # a Set- repeat and a 50 mph sign together
     assert sla.state in ACTIVE_STATES
-    assert sla.output_v_target == pytest.approx(_stored_ms(55))
+    assert _close(sla.output_v_target, _stored_ms(55))
 
   def test_a_limit_under_the_minimum_then_a_new_one_applies(self):
     # a 15 mph posted limit (16.5 final) is written as openpilot's 20 mph minimum; a new 35 (38.5) on the sample that
@@ -361,7 +388,7 @@ class TestSpeedLimitAssistAutoConfirm:
     self._activate(sla, 16.5, set_mph=25)
     self._sample(sla, 38.5 / 1.1, 38.5, True, set_mph=20)
     assert sla.state in ACTIVE_STATES
-    assert sla.output_v_target == pytest.approx(_stored_ms(38.5))
+    assert _close(sla.output_v_target, _stored_ms(38.5))
 
   def test_no_limit_means_not_active(self):
     sla = self._sla()
@@ -384,7 +411,7 @@ class TestSpeedLimitAssistAutoConfirm:
     assert not self._sla(car=HYUNDAI.HYUNDAI_SONATA).auto_confirm
 
 
-class TestSignToClusterChain:
+class TestSignToClusterChain(OpenpilotTestCase):
   """Cruise helper + Speed Limit Assist + ICBM stepped together the way card, plannerd and selfdrived run
   them, with a simulated Ford cluster that moves 1 mph per button press."""
 
@@ -460,12 +487,12 @@ class TestSignToClusterChain:
       assert cluster_mph == limit_mph, log      # and the truck's cluster was walked to it
 
 
-class TestMinimumSetSpeedUnits:
+class TestMinimumSetSpeedUnits(OpenpilotTestCase):
   def test_imperial_minimum_is_20_mph_in_kph(self):
     from openpilot.selfdrive.car.cruise import VCruiseHelper
     CI, _ = _setup(FORD.FORD_EXPEDITION_MK4, op_long=True, icbm=True)
     helper = VCruiseHelper(CI.CP, CI.CP_SP)
     helper.get_minimum_set_speed(False)
-    assert helper.v_cruise_min == pytest.approx(20 * CV.MPH_TO_KPH)
+    assert _close(helper.v_cruise_min, 20 * CV.MPH_TO_KPH)
     helper.get_minimum_set_speed(True)
     assert helper.v_cruise_min == 30
