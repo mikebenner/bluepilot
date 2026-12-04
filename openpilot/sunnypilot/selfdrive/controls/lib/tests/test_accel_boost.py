@@ -74,6 +74,27 @@ class TestAccelBoostSP(OpenpilotTestCase):
     boost.update(make_sm(brake_prob=0.5), 0.0, 0.0)
     assert abs(boost.total_boost - (ACCEL_BOOST_MAX[0] - 0.05)) < 1e-6
 
+  # Truck: upstream's curve slowdown is a negative offset already in the model target; the boost must not undo it
+  def test_no_boost_while_slowing_for_a_curve_ahead(self):
+    boost = AccelBoostSP()
+    sm = make_sm()
+    for _ in range(100):
+      boost.update(sm, 0.07, 0.0)
+    assert abs(boost.total_boost - ACCEL_BOOST_MAX[0]) < 1e-6
+    # the first frame with an offset: a warmed-up boost is gone at once, the slowdown goes out unchanged
+    assert boost.update(sm, 0.07 - 0.25, -0.25) == 0.07 - 0.25
+    assert boost.boost == 0.0 and boost.total_boost == 0.0
+    assert boost.update(sm, 0.07 - 0.5, -0.5) == 0.07 - 0.5
+
+  def test_boost_builds_again_after_the_curve_offset(self):
+    boost = AccelBoostSP()
+    sm = make_sm()
+    for _ in range(100):
+      boost.update(sm, 0.0, 0.0)
+    boost.update(sm, -0.5, -0.5)
+    boost.update(sm, 0.0, 0.0)
+    assert abs(boost.total_boost - 0.01) < 1e-6   # from zero, at the build rate
+
   def test_param_switch(self):
     params = Params()
     boost = AccelBoostSP()

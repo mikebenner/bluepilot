@@ -56,7 +56,9 @@ class AccelBoostSP:
     model = sm['modelV2']
     brake_probs = model.meta.disengagePredictions.brakePressProbs
     gas_probs = model.meta.disengagePredictions.gasPressProbs
-    if not sm['selfdriveState'].enabled or len(brake_probs) < 2 or len(gas_probs) < 2:
+    # Truck: no boost while upstream's curve slowdown is in the target (curve_offset), as upstream's own boost does.
+    # A boost that had built up goes at once, so it cannot turn that slowdown into acceleration.
+    if not sm['selfdriveState'].enabled or len(brake_probs) < 2 or len(gas_probs) < 2 or curve_offset != 0.0:
       self.boost = self.total_boost = 0.0
       return output_a_target_e2e
 
