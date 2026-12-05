@@ -59,9 +59,10 @@ def _stored_ms(limit_mph: float) -> float:
 
 def _setup(car_name, op_long: bool, icbm: bool):
   params = Params()
-  params.put_bool("IntelligentCruiseButtonManagement", icbm)
-  params.put("SpeedLimitMode", int(Mode.assist))
-  params.put_bool("IsMetric", False)
+  # block=True: a put returns before the value is written otherwise, and the interface set-up below reads it
+  params.put_bool("IntelligentCruiseButtonManagement", icbm, block=True)
+  params.put("SpeedLimitMode", int(Mode.assist), block=True)
+  params.put_bool("IsMetric", False, block=True)
   CarInterface = interfaces[car_name]
   CP = CarInterface.get_non_essential_params(car_name)
   CP_SP = CarInterface.get_non_essential_params_sp(CP, car_name)
@@ -421,6 +422,20 @@ class TestSpeedLimitAssistAutoConfirm(OpenpilotTestCase):
     self._sample(sla, 55, 55, True, set_mph=55)
     self._sample(sla, 0, 55, True, set_mph=60)
     assert sla.state == SpeedLimitAssistState.inactive
+
+  def test_a_limit_source_dropping_out_is_not_a_new_limit(self):
+    # review 14 round 4: the posted limit drops to 0 (the resolver keeps the last final limit) some time after the
+    # driver's change. That was read as a changed limit and the kept one written back over the driver's set speed
+    sla = self._sla()
+    self._activate(sla, 55, set_mph=55)
+    self._step(sla, 55, set_mph=40)   # the driver lowers the set speed
+    assert sla.state == SpeedLimitAssistState.inactive
+    self.states = []
+    for _ in range(40):
+      self._sample(sla, 0, 55, True, set_mph=40)
+    assert set(self.states) == {SpeedLimitAssistState.inactive}
+    self._sample(sla, 45, 45, True, set_mph=40)   # a limit read after that is confirmed as any new one
+    assert sla.state in ACTIVE_STATES
 
   def test_a_press_on_the_sample_a_new_limit_arrives_holds(self):
     # a driver's Set- and a new, higher limit on one sample: the driver's set speed holds, as on the base
