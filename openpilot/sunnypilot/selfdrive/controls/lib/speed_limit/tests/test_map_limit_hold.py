@@ -123,24 +123,23 @@ class TestMapLimitHold(unittest.TestCase):
         sm.map(0)
         assert set(drive(resolver, sm, 300)) == {(float(camera_mph if source == CAR else 65), source)}
 
-  def test_a_hold_that_runs_out_with_the_camera_blank_leaves_the_last_limit_as_without_it(self):
-    # review 14, Codex 2: Speed Limit Assist keeps the last limit while no source has one
-    last = {}
-    for hold in (True, False):
-      distance = speed_limit_resolver.MAP_LIMIT_HOLD_DISTANCE
-      speed_limit_resolver.MAP_LIMIT_HOLD_DISTANCE = distance if hold else -1.
-      try:
-        resolver, sm = settled()
-        sm.map(0)
-        assert set(drive(resolver, sm, 50)) == {(65., MAP) if hold else (55., CAR)}
-        sm.camera(0)
-        out = drive(resolver, sm, distance + 500)
-        assert out[-1] == (0., NONE)
-        assert {o for o in out if o[0] > 0} == ({(65., MAP), (55., CAR)} if hold else set())
-        last[hold] = (round(resolver.speed_limit_last / MPH, 3), round(resolver.speed_limit_final_last / MPH, 3))
-      finally:
-        speed_limit_resolver.MAP_LIMIT_HOLD_DISTANCE = distance
-    assert last[True] == last[False] and last[True][0] == 55.
+  def test_a_hold_that_runs_out_with_the_camera_blank_makes_up_no_limit(self):
+    # review 14 round 2, Codex 1: a limit handed over at the end of a hold is a limit change with no sign behind it,
+    # and Speed Limit Assist acts on a change (it wrote 60.5 mph over a set speed the driver had lowered to 40).
+    # So the last limit stays the map's, as it does without the hold when the camera has nothing (Codex 2, round 1).
+    resolver, sm = settled()
+    sm.map(0)
+    assert set(drive(resolver, sm, 50)) == {(65., MAP)}
+    sm.camera(0)
+    changes = []
+    for _ in range(round((MAP_LIMIT_HOLD_DISTANCE + 2000) / (V_EGO * DT_MDL))):
+      sm.tick(DT_MDL)
+      resolver.update(V_EGO, sm)
+      state = (round(resolver.speed_limit / MPH, 3), resolver.source, round(resolver.speed_limit_final_last / MPH, 3))
+      if not changes or changes[-1] != state:
+        changes.append(state)
+    final_last = changes[0][2]
+    assert changes == [(65., MAP, final_last), (0., NONE, final_last)]
 
   def test_a_hold_that_runs_out_with_no_camera_limit_at_all_keeps_the_maps_as_the_last(self):
     resolver, sm = settled(camera_mph=0)
@@ -168,6 +167,32 @@ class TestMapLimitHold(unittest.TestCase):
     assert set(drive(resolver, sm, MAP_LIMIT_HOLD_MIN_STOOD - 10)) == {(60., MAP)}
     sm.map(0)
     assert set(drive(resolver, sm, 300)) == {(40., CAR)}
+
+  def test_a_gap_that_was_not_carried_to_its_end_starts_the_counts_again(self):
+    # review 14 round 2, Codex 3: 20 m of the map after 3 km on the camera is not a limit that has stood
+    resolver, sm = settled()
+    sm.map(0)
+    out = drive(resolver, sm, 3200)
+    assert out[0] == (65., MAP) and out[-1] == (55., CAR)
+    sm.map(65)
+    assert set(drive(resolver, sm, 20)) == {(65., MAP)}
+    sm.map(0)
+    assert set(drive(resolver, sm, 450)) == {(55., CAR)}
+    sm.map(65)  # and once it has stood, with the camera's limit old again, it is carried as before
+    drive(resolver, sm, SETTLED)
+    sm.map(0)
+    assert set(drive(resolver, sm, 300)) == {(65., MAP)}
+
+  def test_a_frame_time_that_goes_back_adds_no_distance_twice(self):
+    # review 14 round 2, Codex: one frame with an earlier time, and the next one on time again
+    resolver, sm = settled()
+    sm.map(0)
+    drive(resolver, sm, MAP_LIMIT_HOLD_DISTANCE - 10)
+    for dt in (-0.5, 0.5 + DT_MDL):
+      sm.tick(dt)
+      resolver.update(V_EGO, sm)
+    assert (round(resolver.speed_limit / MPH, 3), resolver.source) == (65., MAP)
+    assert drive(resolver, sm, 20)[-1] == (55., CAR)
 
   def test_a_map_limit_that_comes_back_the_same_has_stood_all_along(self):
     resolver, sm = settled(map_mph=40, camera_mph=35)

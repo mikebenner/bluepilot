@@ -95,7 +95,6 @@ class SpeedLimitResolver:
     self._holding: bool | None = None  # in a gap: is the limit carried; None while the map gives one
     self._hold_car_limit = 0.  # m/s, the camera's limit on the last update
     self._hold_car_overridden = 0.  # m driven with the map's limit in use since the camera's limit last changed
-    self._hold_set_against = 0.  # m/s, the camera's old limit the hold began against; 0 when the camera had none
 
   def update_speed_limit_states(self) -> None:
     self.speed_limit_final = self.speed_limit + self.speed_limit_offset
@@ -151,9 +150,12 @@ class SpeedLimitResolver:
     sign for the road ahead, and one far below the map's is what an exit ramp looks like while the map still follows
     the road just left: in both cases the camera's limit is used at once, as without the hold. And the camera reads
     nothing on the way: any limit it newly shows ends the hold for the rest of the gap. The camera going blank is not
-    a reading. A hold that runs its distance with the camera blank hands over the camera limit it began against for
-    one update, so the last limit, which Speed Limit Assist keeps while no source has one, is the one it would be
-    without the hold. Runs after both sources are read; every other policy is left as it was."""
+    a reading. Runs after both sources are read; every other policy is left as it was.
+
+    When the hold ends, whatever the camera shows then is used. If it shows nothing, there is no limit, and the last
+    one, which Speed Limit Assist keeps until a source gives another, is the map's: the hold never makes up a limit
+    change that no sign and no map data stand behind. A gap that was not carried to its end starts both counts
+    again when the map comes back."""
     step = self._hold_step(sm)
     if Policy(self.policy) != Policy.map_data_priority or step is None:
       self._reset_map_limit_hold()
@@ -170,11 +172,13 @@ class SpeedLimitResolver:
         self._reset_map_limit_hold()
         self._hold_car_limit = car_limit
         return
-      if abs(map_limit - self._hold_limit) > 0.1:
+      if abs(map_limit - self._hold_limit) > 0.1 or self._holding is False:  # another limit, or back from a gap not carried
         self._hold_limit, self._hold_limit_stood = map_limit, 0.
       else:
         self._hold_limit_stood += step
-      if not camera_changed:
+      if camera_changed or self._holding is False:
+        self._hold_car_overridden = 0.
+      else:
         self._hold_car_overridden += step
       self._hold_gap, self._holding = 0., None
       return
@@ -185,13 +189,10 @@ class SpeedLimitResolver:
       camera_is_old_news = (self._hold_car_overridden >= MAP_LIMIT_HOLD_CAMERA_OLD and
                             self._hold_limit - car_limit <= MAP_LIMIT_HOLD_MAX_CAMERA_BELOW)
       self._holding = self._hold_limit_stood >= MAP_LIMIT_HOLD_MIN_STOOD and (car_limit <= 0. or camera_is_old_news)
-      self._hold_set_against = car_limit
     elif camera_changed and car_limit > 0.:
       self._holding = False
     self._hold_gap += step
     if self._hold_gap > MAP_LIMIT_HOLD_DISTANCE:
-      if self._holding and car_limit <= 0.:
-        self.limit_solutions[SpeedLimitSource.car] = self._hold_set_against
       self._holding = False
 
     if self._holding:
@@ -207,7 +208,7 @@ class SpeedLimitResolver:
     except (AttributeError, KeyError, TypeError, ValueError):
       t = None  # no frame time (a test's messages): one model frame per update
     dt = DT_MDL if t is None or self._hold_update_t is None else max(t - self._hold_update_t, 0.)
-    self._hold_update_t = t
+    self._hold_update_t = t if t is None or self._hold_update_t is None else max(t, self._hold_update_t)
     return None if dt > MAP_LIMIT_HOLD_MAX_STEP else max(self.v_ego, 0.) * dt
 
   def _process_map_data(self, sm: messaging.SubMaster) -> None:
