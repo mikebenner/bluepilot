@@ -20,6 +20,13 @@ SpeedLimitSource = custom.LongitudinalPlanSP.SpeedLimit.Source
 
 ALL_SOURCES = tuple(SpeedLimitSource.schema.enumerants.values())
 
+# Truck: the map's limit goes away for stretches (a way with no limit in the map data, or the step from one way to
+# the next) and usually comes back the same. With the map first and the camera second, the camera's limit took over
+# for each of those stretches: 72 -> 61 at 70 mph and back, for a 55 the camera had read earlier. The map's last
+# limit is now kept for this distance past the point where the map stops giving one, unless the camera reads a new
+# limit on the way, which ends the hold at once.
+MAP_LIMIT_HOLD_DISTANCE = 1000.  # m
+
 
 class SpeedLimitResolver:
   limit_solutions: dict[custom.LongitudinalPlanSP.SpeedLimit.Source, float]
@@ -74,6 +81,12 @@ class SpeedLimitResolver:
     self.speed_limit_final_last = 0.
     self.speed_limit_offset = 0.
 
+    # Truck: the map limit being held (see MAP_LIMIT_HOLD_DISTANCE)
+    self.v_ego = 0.
+    self._map_limit_held = 0.  # the map's last limit, m/s; 0 once the hold has ended
+    self._map_limit_held_distance = 0.  # m travelled since the map last gave a limit
+    self._map_limit_held_car_limit = 0.  # the camera's limit when the map last gave one
+
   def update_speed_limit_states(self) -> None:
     self.speed_limit_final = self.speed_limit + self.speed_limit_offset
 
@@ -118,6 +131,23 @@ class SpeedLimitResolver:
   def _get_from_map_data(self, sm: messaging.SubMaster) -> None:
     self._reset_limit_sources(SpeedLimitSource.map)
     self._process_map_data(sm)
+    self._hold_map_limit()
+
+  def _hold_map_limit(self) -> None:
+    """Truck: keeps the map's last limit as the map's solution for MAP_LIMIT_HOLD_DISTANCE after the map stops
+    giving one. A limit the camera reads after that point is new information and ends the hold; the limit the camera
+    already showed, which the map was preferred over, is not, and neither is the camera going blank."""
+    car_limit = self.limit_solutions[SpeedLimitSource.car]
+    map_limit = self.limit_solutions[SpeedLimitSource.map]
+    if map_limit > 0.:
+      self._map_limit_held, self._map_limit_held_distance, self._map_limit_held_car_limit = map_limit, 0., car_limit
+      return
+
+    self._map_limit_held_distance += max(self.v_ego, 0.) * DT_MDL
+    camera_read_a_new_limit = car_limit > 0. and abs(car_limit - self._map_limit_held_car_limit) > 0.1
+    if camera_read_a_new_limit or self._map_limit_held_distance > MAP_LIMIT_HOLD_DISTANCE:
+      self._map_limit_held = 0.
+    self.limit_solutions[SpeedLimitSource.map] = self._map_limit_held
 
   def _process_map_data(self, sm: messaging.SubMaster) -> None:
     gps_data = sm[self._gps_location_service]
