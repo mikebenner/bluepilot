@@ -393,8 +393,11 @@ class SpeedLimitAssist:
         elif self.state == SpeedLimitAssistState.inactive:
           # BluePilot: with auto-confirm a new limit takes over from the driver's set speed, and a limit that went
           # away is not one: the posted limit dropping to 0 (the last one is kept) read as a change, and the kept
-          # limit was written back over a set speed the driver had lowered, with nothing read. Truck: review 14.
-          if self.speed_limit_changed and self.auto_confirm and self._speed_limit > 0:
+          # limit was written back over a set speed the driver had lowered, with nothing read. A new limit on the
+          # very sample of a driver's change gives way to that change unless it is under the set speed now showing,
+          # the rule the active state has (new_lower_limit). Truck: review 14.
+          if (self.speed_limit_changed and self.auto_confirm and self._speed_limit > 0 and
+              (not self.v_cruise_cluster_changed or self.new_lower_limit)):
             self.state = SpeedLimitAssistState.active
           elif self.speed_limit_changed and not self.auto_confirm:
             self.state = SpeedLimitAssistState.preActive
