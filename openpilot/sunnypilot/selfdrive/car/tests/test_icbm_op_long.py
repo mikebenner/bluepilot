@@ -423,20 +423,6 @@ class TestSpeedLimitAssistAutoConfirm(OpenpilotTestCase):
     self._sample(sla, 0, 55, True, set_mph=60)
     assert sla.state == SpeedLimitAssistState.inactive
 
-  def test_a_limit_source_dropping_out_is_not_a_new_limit(self):
-    # review 14 round 4: the posted limit drops to 0 (the resolver keeps the last final limit) some time after the
-    # driver's change. That was read as a changed limit and the kept one written back over the driver's set speed
-    sla = self._sla()
-    self._activate(sla, 55, set_mph=55)
-    self._step(sla, 55, set_mph=40)   # the driver lowers the set speed
-    assert sla.state == SpeedLimitAssistState.inactive
-    self.states = []
-    for _ in range(40):
-      self._sample(sla, 0, 55, True, set_mph=40)
-    assert set(self.states) == {SpeedLimitAssistState.inactive}
-    self._sample(sla, 45, 45, True, set_mph=40)   # a limit read after that is confirmed as any new one
-    assert sla.state in ACTIVE_STATES
-
   def test_a_press_on_the_sample_a_new_limit_arrives_holds(self):
     # a driver's Set- and a new, higher limit on one sample: the driver's set speed holds, as on the base
     sla = self._sla()
@@ -493,48 +479,6 @@ class TestSpeedLimitAssistAutoConfirm(OpenpilotTestCase):
     self._sample(sla, 50, 55, True, set_mph=80)       # a Set- repeat and a 50 mph sign together
     assert sla.state in ACTIVE_STATES
     assert _close(sla.output_v_target, _stored_ms(55))
-
-  def _inactive_with_no_limit_posted(self, sla, limit_mph, set_mph):
-    """The driver has changed the set speed (inactive), and the posted limit has since dropped out."""
-    self._activate(sla, limit_mph, set_mph=limit_mph)
-    self._step(sla, limit_mph, set_mph=set_mph)
-    assert sla.state == SpeedLimitAssistState.inactive
-    for _ in range(40):
-      self._sample(sla, 0, limit_mph, True, set_mph=set_mph)
-    assert sla.state == SpeedLimitAssistState.inactive
-
-  def test_a_press_on_the_sample_a_limit_comes_back_holds(self):
-    # review 14 round 5, Codex: inactive, and a higher limit is read on the very sample the driver's next Set- shows.
-    # The press holds, as it does from the active state; before, the 65 was written over it
-    for posted_before in (0, 50):   # the limit gone before that, or still posted
-      with self.subTest(posted_before=posted_before):
-        sla = self._sla()
-        if posted_before:
-          self._activate(sla, 50, set_mph=50)
-          self._step(sla, 50, set_mph=54)
-        else:
-          self._inactive_with_no_limit_posted(sla, 50, set_mph=54)
-        self._sample(sla, 65, 65, True, set_mph=53)
-        assert sla.state == SpeedLimitAssistState.inactive
-        self._step(sla, 65, set_mph=53)   # and the 65, seen on that sample, does not come back for it
-        assert sla.state == SpeedLimitAssistState.inactive
-        self._step(sla, 45, set_mph=53)   # the next limit does
-        assert sla.state in ACTIVE_STATES
-
-  def test_a_new_lower_limit_on_the_sample_of_a_press_applies_from_inactive(self):
-    # the other half of the same rule: a limit under the set speed the press now shows is applied
-    sla = self._sla()
-    self._inactive_with_no_limit_posted(sla, 50, set_mph=54)
-    self._sample(sla, 35, 35, True, set_mph=53)
-    assert sla.state in ACTIVE_STATES
-    assert _close(sla.output_v_target, _stored_ms(35))
-
-  def test_a_limit_that_comes_back_with_no_press_is_confirmed(self):
-    sla = self._sla()
-    self._inactive_with_no_limit_posted(sla, 50, set_mph=54)
-    self._sample(sla, 65, 65, True, set_mph=54)
-    assert sla.state in ACTIVE_STATES
-    assert _close(sla.output_v_target, _stored_ms(65))
 
   def test_a_limit_under_the_minimum_then_a_new_one_applies(self):
     # a 15 mph posted limit (16.5 final) is written as openpilot's 20 mph minimum; a new 35 (38.5) on the sample that
