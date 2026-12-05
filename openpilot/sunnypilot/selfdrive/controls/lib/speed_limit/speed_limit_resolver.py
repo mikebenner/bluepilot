@@ -165,7 +165,7 @@ class SpeedLimitResolver:
 
     car_limit = self.limit_solutions[SpeedLimitSource.car]
     map_limit = self.limit_solutions[SpeedLimitSource.map]
-    camera_changed = abs(car_limit - self._hold_car_limit) > 0.1
+    camera_changed = car_limit != self._hold_car_limit  # any other number is a reading: 40 km/h is not 25 mph
     if camera_changed:
       self._hold_car_limit, self._hold_car_overridden = car_limit, 0.
 
@@ -173,13 +173,12 @@ class SpeedLimitResolver:
       if self.distance_solutions[SpeedLimitSource.map] > 0.:  # a limit ahead applied early: not one to carry
         self._reset_map_limit_hold()
         return
-      if self._holding is False:  # back from a gap not carried: both counts start again
-        self._hold_limit_stood = self._hold_car_overridden = 0.
-      if abs(map_limit - self._hold_limit) > 0.1:  # another limit
-        self._hold_limit, self._hold_limit_stood = map_limit, 0.
-      self._hold_limit_stood += step
-      self._hold_car_overridden += step
-      self._holding = None
+      # a number first seen on this update has stood 0 m: the way here was driven with the one before it. Both counts
+      # also start again when the map comes back from a gap that was not carried to its end
+      back = self._holding is False
+      self._hold_limit_stood = 0. if back or map_limit != self._hold_limit else self._hold_limit_stood + step
+      self._hold_car_overridden = 0. if back or camera_changed else self._hold_car_overridden + step
+      self._hold_limit, self._holding = map_limit, None  # the number carried is the map's last one, exactly
       return
 
     if self._hold_limit <= 0.:

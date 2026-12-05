@@ -87,6 +87,7 @@ def settled(map_mph: float = 65, camera_mph: float = 55, policy: Policy = Policy
 
 
 LONG_GAP = 5000.  # m: far past any distance the hold once had
+KPH_40 = 40 * CV.KPH_TO_MS / MPH  # 40 km/h in mph: 24.855, 0.065 m/s under 25 mph
 
 
 class TestMapLimitHold(unittest.TestCase):
@@ -216,6 +217,50 @@ class TestMapLimitHold(unittest.TestCase):
     assert set(drive(resolver, sm, 300)) == {(60., CAR)}
     sm.map(65)
     assert set(drive(resolver, sm, MAP_LIMIT_HOLD_CAMERA_OLD - 50)) == {(65., MAP)}
+    sm.map(0)
+    assert set(drive(resolver, sm, 300)) == {(60., CAR)}
+
+  def test_the_number_carried_is_the_maps_last_one_exactly(self):
+    # review 14 round 4, Codex 2: 25 mph, then 40 km/h (24.855 mph) from the map and the camera alike. Carrying the
+    # 25 was a limit change at the gap's first update with no reading behind it
+    resolver, sm = settled(map_mph=25, camera_mph=25)
+    sm.map(KPH_40)
+    sm.camera(KPH_40)
+    before = set(drive(resolver, sm, SETTLED))
+    assert before == {(round(KPH_40, 3), MAP)}
+    sm.map(0)
+    assert set(drive(resolver, sm, 300)) == before
+
+  def test_a_map_number_a_hair_off_the_last_is_another_limit(self):
+    # one rule for both sources: 40 km/h after 25 mph has stood only as long as it has been given
+    resolver, sm = settled(map_mph=25, camera_mph=25)
+    sm.map(KPH_40)
+    assert set(drive(resolver, sm, MAP_LIMIT_HOLD_MIN_STOOD - 10)) == {(round(KPH_40, 3), MAP)}
+    sm.map(0)
+    assert set(drive(resolver, sm, 300)) == {(25., CAR)}
+
+  def test_any_other_number_from_the_camera_is_a_reading(self):
+    # review 14 round 4, Codex 2: 40 km/h read in the gap after an old 25 mph is 0.065 m/s away and a sign all the same
+    resolver, sm = settled(map_mph=35, camera_mph=25)
+    sm.map(0)
+    assert set(drive(resolver, sm, 100)) == {(35., MAP)}
+    sm.camera(KPH_40)
+    assert set(drive(resolver, sm, 300)) == {(round(KPH_40, 3), CAR)}
+
+  def test_the_way_to_a_number_first_seen_does_not_count_for_it(self):
+    # review 14 round 4, Codex 3: 0.9 s without an update (18 m at 20 m/s), and on the next one a new number. Those
+    # 18 m were driven with the old one
+    resolver, sm = settled(map_mph=60, camera_mph=55)
+    sm.map(65)
+    update(resolver, sm, v_ego=20., dt=0.9)
+    drive(resolver, sm, MAP_LIMIT_HOLD_MIN_STOOD - 15, v_ego=20.)
+    sm.map(0)
+    assert set(drive(resolver, sm, 300)) == {(55., CAR)}
+
+    resolver, sm = settled(camera_mph=0)
+    sm.camera(60)
+    update(resolver, sm, v_ego=20., dt=0.9)
+    drive(resolver, sm, MAP_LIMIT_HOLD_CAMERA_OLD - 15, v_ego=20.)
     sm.map(0)
     assert set(drive(resolver, sm, 300)) == {(60., CAR)}
 
@@ -368,9 +413,9 @@ class TestTheDriversSetSpeedInAGap(OpenpilotTestCase):
   speed the driver lowers while the map's limit is carried stays the driver's until a limit is read."""
   def setUp(self):
     params = Params()
-    params.put_bool("IntelligentCruiseButtonManagement", True)
-    params.put("SpeedLimitMode", int(Mode.assist))
-    params.put_bool("IsMetric", False)
+    params.put_bool("IntelligentCruiseButtonManagement", True, block=True)
+    params.put("SpeedLimitMode", int(Mode.assist), block=True)
+    params.put_bool("IsMetric", False, block=True)
     car = FORD.FORD_EXPEDITION_MK4
     CP = interfaces[car].get_non_essential_params(car)
     CI = interfaces[car](CP, interfaces[car].get_non_essential_params_sp(CP, car))
@@ -412,6 +457,24 @@ class TestTheDriversSetSpeedInAGap(OpenpilotTestCase):
         assert self.drive(resolver, sm, LONG_GAP, set_mph=40) == {AssistState.inactive}
         sm.map(65)  # the map back with the limit it had: nothing new
         assert self.drive(resolver, sm, 300, set_mph=40) == {AssistState.inactive}
+
+  def test_a_source_setting_that_leaves_no_limit_keeps_the_lowered_set_speed(self):
+    # review 14 round 4, both reviewers: the driver changes the source setting while the map's limit is carried, and
+    # the new setting has no limit to give. The limit going away is not a limit to confirm
+    for camera_mph, policy in ((0, Policy.map_data_only), (0, Policy.car_state_priority), (0, Policy.combined), (55, Policy.map_data_only)):
+      with self.subTest(camera_mph=camera_mph, policy=policy):
+        resolver, sm = self.lowered_in_a_gap(camera_mph)
+        resolver.policy = policy
+        assert self.drive(resolver, sm, 300, set_mph=40) == {AssistState.inactive}
+        assert resolver.speed_limit == 0.
+
+  def test_a_source_setting_that_gives_another_limit_is_a_new_limit(self):
+    # the driver chooses the camera first while it shows 55 and the map's 65 is carried: the limit in force changes
+    # by that choice, and a changed limit is confirmed
+    resolver, sm = self.lowered_in_a_gap(55)
+    resolver.policy = Policy.car_state_priority
+    self.drive(resolver, sm, 30, set_mph=40)
+    assert self.sla.state in ACTIVE_STATES and round(resolver.speed_limit / MPH, 3) == 55.
 
   def test_a_limit_read_in_the_gap_is_confirmed_as_any_new_limit(self):
     resolver, sm = self.lowered_in_a_gap(55)
