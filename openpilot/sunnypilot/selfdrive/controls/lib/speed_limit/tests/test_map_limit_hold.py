@@ -87,6 +87,7 @@ def settled(map_mph: float = 65, camera_mph: float = 55, policy: Policy = Policy
 
 
 LONG_GAP = 5000.  # m: far past any distance the hold once had
+ONE_FRAME = V_EGO * DT_MDL  # m: one update
 KPH_40 = 40 * CV.KPH_TO_MS / MPH  # 40 km/h in mph: 24.855, 0.065 m/s under 25 mph
 
 
@@ -458,24 +459,71 @@ class TestTheDriversSetSpeedInAGap(OpenpilotTestCase):
         sm.map(65)  # the map back with the limit it had: nothing new
         assert self.drive(resolver, sm, 300, set_mph=40) == {AssistState.inactive}
 
-  def test_a_limit_that_goes_away_is_confirmed_again_with_the_hold_as_without(self):
-    # Known and left (review 14 rounds 4 to 6): Speed Limit Assist reads a limit that goes away as a changed limit
-    # and puts the kept one back over a set speed the driver lowered. Without the hold that is both sources going
-    # blank; with it, the driver changing the source setting to one with no limit to give while a limit is carried.
-    # Changing that rule inside Speed Limit Assist was tried and taken out again: it is work of its own.
+  def test_a_source_setting_that_leaves_no_limit_keeps_the_lowered_set_speed(self):
+    # review 14 round 4, both reviewers: the driver changes the source setting while the map's limit is carried, and
+    # the new setting has no limit to give. The limit going away is not a limit to confirm
+    for camera_mph, policy in ((0, Policy.map_data_only), (0, Policy.car_state_priority), (0, Policy.combined), (55, Policy.map_data_only)):
+      with self.subTest(camera_mph=camera_mph, policy=policy):
+        resolver, sm = self.lowered_in_a_gap(camera_mph)
+        resolver.policy = policy
+        assert self.drive(resolver, sm, 300, set_mph=40) == {AssistState.inactive}
+        assert resolver.speed_limit == 0.
+
+  def test_both_sources_going_blank_keeps_the_lowered_set_speed_without_the_hold_too(self):
+    # the same rule where the hold has no part: on the base the kept limit was written back at such a blank
     with without_the_hold():
       resolver, sm = settled(map_mph=0)
       self.drive(resolver, sm, 60, set_mph=55)
       self.drive(resolver, sm, 30, set_mph=40)
       assert self.sla.state == AssistState.inactive
       sm.camera(0)
-      self.drive(resolver, sm, 30, set_mph=40)
-      assert self.sla.state in ACTIVE_STATES
-    self.setUp()
-    resolver, sm = self.lowered_in_a_gap(0)
-    resolver.policy = Policy.map_data_only
-    self.drive(resolver, sm, 30, set_mph=40)
-    assert self.sla.state in ACTIVE_STATES and resolver.speed_limit == 0.
+      assert self.drive(resolver, sm, 300, set_mph=40) == {AssistState.inactive}
+
+  def test_the_camera_reading_the_carried_limit_and_losing_it_keeps_the_lowered_set_speed(self):
+    # review 14 round 7, Codex (route 95's source sequence): the map's 65 is carried, the driver selects 40, the
+    # camera newly shows 65 and goes blank a few seconds on. Neither is a new limit: the number in force never
+    # changed, and then it went away
+    for press_at_the_blank in (False, True):
+      with self.subTest(press_at_the_blank=press_at_the_blank):
+        resolver, sm = self.lowered_in_a_gap(55)
+        sm.camera(65)
+        assert self.drive(resolver, sm, 80, set_mph=40) == {AssistState.inactive}
+        sm.camera(0)
+        assert self.drive(resolver, sm, ONE_FRAME, set_mph=39 if press_at_the_blank else 40) == {AssistState.inactive}
+        assert resolver.speed_limit == 0.
+        assert self.drive(resolver, sm, 300, set_mph=39 if press_at_the_blank else 40) == {AssistState.inactive}
+
+  def test_a_sign_with_the_limit_in_force_is_not_a_new_limit_in_a_gap_as_on_the_map(self):
+    # review 14 round 7, Codex: the map's 35 in force, the driver up at 55, and the camera reads a 35. With the map
+    # giving its limit that changes nothing, on the base as now; with the map's limit carried through a gap it is the
+    # same. (Without the hold no limit is in force in the gap, and that sign is the first one read.)
+    for in_a_gap in (False, True):
+      with self.subTest(in_a_gap=in_a_gap):
+        resolver, sm = settled(map_mph=35, camera_mph=0)
+        self.drive(resolver, sm, 60, set_mph=35)
+        assert self.sla.state in ACTIVE_STATES
+        if in_a_gap:
+          sm.map(0)
+          self.drive(resolver, sm, 30, set_mph=35)
+        self.drive(resolver, sm, 30, set_mph=55)
+        assert self.sla.state == AssistState.inactive
+        sm.camera(35)
+        assert self.drive(resolver, sm, 300, set_mph=55) == {AssistState.inactive}
+        assert round(resolver.speed_limit / MPH, 3) == 35.
+
+  def test_a_higher_sign_in_the_gap_is_applied_with_a_press_on_its_sample_or_without(self):
+    # review 14 round 7, Codex: the map's 65 carried over an old camera 55, the driver down at 60, and the camera
+    # first shows 70, on the sample of a Set- or not. A limit newly posted is applied in a gap as outside one
+    for press in (True, False):
+      with self.subTest(press=press):
+        resolver, sm = settled()
+        self.drive(resolver, sm, 60, set_mph=65)
+        sm.map(0)
+        self.drive(resolver, sm, 30, set_mph=65)
+        self.drive(resolver, sm, 30, set_mph=60)
+        assert self.sla.state == AssistState.inactive
+        sm.camera(70)
+        assert self.drive(resolver, sm, ONE_FRAME, set_mph=59 if press else 60) <= set(ACTIVE_STATES)
 
   def test_a_source_setting_that_gives_another_limit_is_a_new_limit(self):
     # the driver chooses the camera first while it shows 55 and the map's 65 is carried: the limit in force changes

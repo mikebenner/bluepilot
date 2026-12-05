@@ -52,7 +52,11 @@ class Truck:
       self.sla.update_params = lambda: None   # Assist mode and the unit as given, whatever this machine's settings say
       self.sla.enabled = True
       self.sla.is_metric = metric
-    self.plan_next = None
+    self.plans = []           # (the frame it reaches the helper on, plan)
+    self.plan_delay = 1       # frames from the planner's sample to the helper having its plan
+    self.offset = 1.          # Speed Limit Assist's target is the posted limit times this
+    self.keeps_limit = False  # as the resolver does: with no limit posted, the last one stays the one to apply
+    self.final = 0.
     self.plan = custom.LongitudinalPlanSP().as_reader()
 
   def step(self, shown: float, button=None, pressed=False, late=LATE, enabled=True, unit=None, gas=False) -> None:
@@ -63,21 +67,24 @@ class Truck:
     CS = car.CarState(vEgo=self.ego, gasPressed=gas, buttonEvents=events,
                       cruiseState={"available": True, "enabled": True, "speed": speed, "speedCluster": speed}).as_reader()
     if self.sla is not None:
-      if self.plan_next is not None:
-        self.plan, self.plan_next = self.plan_next, None
+      while self.plans and self.plans[0][0] <= self.frame:
+        self.plan = self.plans.pop(0)[1]
       if self.frame % 5 == 0:
         limit = self.limit * self.unit if self.limit else 0.
+        if limit or not self.keeps_limit:
+          self.final = limit * self.offset
         self.sla.v_cruise_unset = self.helper.v_cruise_cluster_kph > V_CRUISE_MAX   # as the planner sets it
         self.sla.update(enabled, False, self.ego, 0., min(self.helper.v_cruise_cluster_kph, V_CRUISE_MAX) * CV.KPH_TO_MS,
-                        limit, limit, bool(self.limit), 0., EventsSP())
+                        limit, self.final, self.final > 0., 0., EventsSP())
         self.sla.enabled = True
         plan = custom.LongitudinalPlanSP()
         plan.speedLimit.resolver.speedLimitValid = bool(self.limit)
-        plan.speedLimit.resolver.speedLimitFinalLast = limit
+        plan.speedLimit.resolver.speedLimitLastValid = self.final > 0.
+        plan.speedLimit.resolver.speedLimitFinalLast = self.final
         plan.speedLimit.assist.state = self.sla.state
         # what ICBM gets in production: the planner's target, the lower of the cruise target and the limit, as Float32
         plan.vTarget = float(min(min(self.helper.v_cruise_kph, V_CRUISE_MAX) * CV.KPH_TO_MS, self.sla.output_v_target))
-        self.plan_next = plan.as_reader()
+        self.plans.append((self.frame + self.plan_delay, plan.as_reader()))
     else:
       plan = custom.LongitudinalPlanSP()
       if self.limit:
