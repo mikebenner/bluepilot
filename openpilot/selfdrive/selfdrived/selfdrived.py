@@ -750,10 +750,11 @@ class SelfdriveD:
 
 
 def main():
-  # core 6, not 4: with card and controlsd also on 4 a Ford used all of that core, which starved
-  # the kernel's per-core worker and stalled disk writes issued from it. Core 6 also has camerad, plannerd
-  # and radard: with selfdrived about 40% of the core in all, as each measured on a 2023 Expedition.
-  config_realtime_process(6, Priority.CTRL_HIGH)
+  # Truck measurement for BluePilot issue 247: back on core 4, where upstream and bp-dev run it, to see how much of
+  # that core card, controlsd and selfdrived use together on AGNOS 20.6. The truck ran this on core 6 from 2026-11 on:
+  # with all three on core 4 at the old 1.69 GHz limit a Ford used the whole core, which starved the kernel's per-core
+  # worker and stalled disk writes issued from it. Put 6 back if core 4 comes out full again.
+  config_realtime_process(4, Priority.CTRL_HIGH)
   s = SelfdriveD()
   s.run()
 
