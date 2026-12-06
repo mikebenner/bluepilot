@@ -454,6 +454,7 @@ class TestTheDriversSetSpeedInAGap(OpenpilotTestCase):
   def test_a_lowered_set_speed_stays_through_the_gap(self):
     for camera_mph in (55, 0):
       with self.subTest(camera_mph=camera_mph):
+        self.setUp()   # a fresh engage: a set speed back on the limit no longer makes it active again
         resolver, sm = self.lowered_in_a_gap(camera_mph)
         assert self.drive(resolver, sm, LONG_GAP, set_mph=40) == {AssistState.inactive}
         sm.map(65)  # the map back with the limit it had: nothing new
@@ -499,6 +500,7 @@ class TestTheDriversSetSpeedInAGap(OpenpilotTestCase):
     # same. (Without the hold no limit is in force in the gap, and that sign is the first one read.)
     for in_a_gap in (False, True):
       with self.subTest(in_a_gap=in_a_gap):
+        self.setUp()   # a fresh engage: a set speed back on the limit no longer makes it active again
         resolver, sm = settled(map_mph=35, camera_mph=0)
         self.drive(resolver, sm, 60, set_mph=35)
         assert self.sla.state in ACTIVE_STATES

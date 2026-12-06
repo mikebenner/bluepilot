@@ -441,11 +441,27 @@ class TestSpeedLimitAssistAutoConfirm(OpenpilotTestCase):
         self._sample(sla, 45, 45, True, set_mph=set_mph)   # a limit read after that is confirmed as any new one
         assert sla.state in ACTIVE_STATES
 
-  def test_setting_the_limit_kept_from_before_confirms_it(self):
-    # no limit is posted and the driver brings the set speed to the last one: that is still a confirmation
+  def test_setting_the_limit_by_hand_confirms_nothing(self):
+    # reviews 16 and 17: with auto-confirm a set speed on the limit is the driver's own, and only a limit newly posted
+    # brings Speed Limit Assist back (matching needed the set speed the helper's write shows, which can round the other way)
     sla = self._sla()
     self._inactive_with_no_limit_posted(sla, 55, set_mph=40)
-    self._sample(sla, 0, 55, True, set_mph=55)
+    for _ in range(200):
+      self._sample(sla, 0, 55, True, set_mph=55)
+    assert sla.state == SpeedLimitAssistState.inactive
+    self._sample(sla, 45, 45, True, set_mph=55)
+    assert sla.state in ACTIVE_STATES
+
+  def test_without_auto_confirm_setting_the_limit_by_hand_confirms_it(self):
+    # ICBM on the car's own ACC: from inactive, the set speed brought to the limit confirms it, as on the base
+    CI, _ = _setup(FORD.FORD_EXPEDITION_MK4, op_long=False, icbm=True)
+    sla = SpeedLimitAssist(CI.CP, CI.CP_SP)
+    sla.enabled = True
+    self.states = []
+    for _ in range(400):   # past the prompt for the limit, unanswered
+      self._sample(sla, 55, 55, True, set_mph=40)
+    assert sla.state == SpeedLimitAssistState.inactive
+    self._sample(sla, 55, 55, True, set_mph=55)
     assert sla.state in ACTIVE_STATES
 
   def test_a_press_on_the_sample_a_new_limit_arrives_holds(self):
@@ -627,18 +643,19 @@ class TestSpeedLimitAssistAutoConfirm(OpenpilotTestCase):
         self._sample(sla, posted_mph, posted_mph or 55, True, set_mph=40)
         assert sla.state == SpeedLimitAssistState.preActive
 
-  def test_the_set_speed_confirms_a_limit_as_it_is_written(self):
-    # review 16, Codex 1: a 75 mph sign plus 10% is 82.49999 as the plan's Float32 and 132.8 km/h as the cruise helper
-    # writes it, which shows as 83. With auto-confirm 82 is the driver's own set speed and 83 confirms the limit
+  def test_a_set_speed_either_side_of_a_half_mph_limit_confirms_nothing(self):
+    # review 16, Codex 1: a 75 mph sign plus 10% is 82.49999 as the plan's Float32 and shows as 83 once written. With
+    # auto-confirm neither 82 nor 83 set by hand brings the limit back; a limit newly posted does
     final = float(np.float32(82.5 * CV.MPH_TO_MS)) / CV.MPH_TO_MS
     sla = self._sla()
     for _ in range(40):
       self._sample(sla, 75, final, True, set_mph=83)
     assert sla.state in ACTIVE_STATES
-    for _ in range(200):
-      self._sample(sla, 75, final, True, set_mph=82)
-    assert sla.state == SpeedLimitAssistState.inactive
-    self._sample(sla, 75, final, True, set_mph=83)
+    for set_mph in (82, 83, 82):
+      for _ in range(100):
+        self._sample(sla, 75, final, True, set_mph=set_mph)
+      assert sla.state == SpeedLimitAssistState.inactive
+    self._sample(sla, 65, 71.5, True, set_mph=82)
     assert sla.state in ACTIVE_STATES
 
   def test_without_auto_confirm_the_limit_is_confirmed_as_before(self):

@@ -225,22 +225,18 @@ class TestDriversSetSpeedAndLimits(unittest.TestCase):
           self.settle(truck, 600)
           self.assert_holds(truck, shows - down)
 
-  def test_setting_a_limit_shown_rounded_up_by_hand_confirms_it(self):
-    # Set+ back onto the limit as it shows is the driver setting the limit, which the next Set- leaves again
+  def test_setting_the_limit_by_hand_holds_as_the_drivers_set_speed(self):
+    # Set+ back onto the limit as it shows is the driver's own set speed: no write, and the next Set- holds too
     for sign, shows in ((75, 83), (25, 28), (65, 72)):
       with self.subTest(sign=sign):
         truck = self.engaged()
         truck.limit = posted(sign)
         self.settle(truck)
-        self.tap(truck, SET_MINUS)
-        self.settle(truck, 600)
-        self.assert_holds(truck, shows - 1)
-        self.tap(truck, SET_PLUS)
-        self.settle(truck, 600)
         self.assert_applied(truck, shows)
-        self.tap(truck, SET_MINUS)
-        self.settle(truck, 600)
-        self.assert_holds(truck, shows - 1)
+        for mph in (shows - 1, shows, shows - 1):
+          self.tap(truck, SET_PLUS if mph == shows else SET_MINUS)
+          self.settle(truck, 600)
+          self.assert_holds(truck, mph)
 
   def test_presses_after_a_limit_shown_rounded_up_won_its_sample_hold(self):
     # review 16, Codex 1 as reported: 55 applied, one up at 56, the camera blank, a Set- on the sample a 75 is first
@@ -274,17 +270,27 @@ class TestDriversSetSpeedAndLimits(unittest.TestCase):
     self.settle(truck, 600)
     self.assert_holds(truck, 20)
 
-  def test_in_km_h_the_set_speed_confirms_the_limit_as_it_shows(self):
-    # the same in km/h, for signs whose limit plus 10% is a whole km/h: a Set- holds and Set+ back onto it confirms it
-    for sign, shows in ((60, 66), (100, 110)):
-      with self.subTest(sign=sign):
-        truck = self.engaged(shown=80, metric=True)
+  def test_taps_hold_where_the_written_limit_rounds_the_other_way(self):
+    # review 17, Codex 1 and 2: an 85 km/h sign with a 7% offset shown in mph (90.95 km/h: the planner's value stores as
+    # 90.9, the plan's Float32 as 91.0), a 35 km/h sign with 7% in km/h (37.45), and with 10% (38.5, which the helper
+    # stores exactly and ICBM reads as just over). Each tap holds; none is put back by a write
+    cases = (
+      (False, 1.07, float(np.float32(85 * CV.KPH_TO_MS)) / CV.MPH_TO_MS, 57, (SET_MINUS,) * 4),
+      (True, 1.07, 35., 37, (SET_PLUS,) * 4),
+      (True, 1.10, 35., 39, (SET_PLUS, SET_MINUS, SET_MINUS)),
+    )
+    for metric, offset, sign, shows, taps in cases:
+      with self.subTest(metric=metric, offset=offset):
+        truck = self.engaged(shown=80 if metric else 50, metric=metric)
+        truck.offset = offset
         truck.limit = sign
         self.settle(truck)
-        self.assert_applied(truck, shows)
-        self.tap(truck, SET_MINUS)
-        self.settle(truck, 600)
-        self.assert_holds(truck, shows - 1)
-        self.tap(truck, SET_PLUS)
-        self.settle(truck, 600)
-        self.assert_applied(truck, shows)
+        self.assertEqual(self.shown, shows)
+        for button in taps:
+          # the cluster, the state and ICBM's presses: openpilot's own set speed can sit on a half km/h here (38.5),
+          # which `target` rounds to the even number
+          want = int(self.shown) + (1 if button == SET_PLUS else -1)
+          self.tap(truck, button)
+          self.settle(truck, 700)
+          self.assertEqual((self.shown, assist_state(truck)), (want, AssistState.inactive))
+          self.assertFalse(truck.increased or truck.decreased)
