@@ -29,8 +29,8 @@ def assist_state(truck: Truck):
 
 
 class TestDriversSetSpeedAndLimits(unittest.TestCase):
-  def engaged(self, shown=50, plan_delay=1) -> Truck:
-    truck = Truck(real_sla=True)
+  def engaged(self, shown=50, plan_delay=1, metric=False) -> Truck:
+    truck = Truck(real_sla=True, metric=metric)
     truck.offset, truck.keeps_limit, truck.plan_delay = 1.1, True, plan_delay
     self.shown = truck.run_pcm(shown, 400)
     return truck
@@ -273,3 +273,18 @@ class TestDriversSetSpeedAndLimits(unittest.TestCase):
     self.tap(truck, SET_MINUS)
     self.settle(truck, 600)
     self.assert_holds(truck, 20)
+
+  def test_in_km_h_the_set_speed_confirms_the_limit_as_it_shows(self):
+    # the same in km/h, for signs whose limit plus 10% is a whole km/h: a Set- holds and Set+ back onto it confirms it
+    for sign, shows in ((60, 66), (100, 110)):
+      with self.subTest(sign=sign):
+        truck = self.engaged(shown=80, metric=True)
+        truck.limit = sign
+        self.settle(truck)
+        self.assert_applied(truck, shows)
+        self.tap(truck, SET_MINUS)
+        self.settle(truck, 600)
+        self.assert_holds(truck, shows - 1)
+        self.tap(truck, SET_PLUS)
+        self.settle(truck, 600)
+        self.assert_applied(truck, shows)
