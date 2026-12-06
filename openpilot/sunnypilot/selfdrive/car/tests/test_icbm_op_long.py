@@ -6,6 +6,8 @@ longitudinal, so Speed Limit Assist targets the limit itself instead of asking t
 the cluster at 70/80 mph. Everything else keeps the stock gating.
 """
 import math
+
+import numpy as np
 from openpilot.common.test import OpenpilotTestCase
 
 from openpilot.cereal import custom
@@ -624,6 +626,34 @@ class TestSpeedLimitAssistAutoConfirm(OpenpilotTestCase):
         assert sla.state == SpeedLimitAssistState.inactive
         self._sample(sla, posted_mph, posted_mph or 55, True, set_mph=40)
         assert sla.state == SpeedLimitAssistState.preActive
+
+  def test_the_set_speed_confirms_a_limit_as_it_is_written(self):
+    # review 16, Codex 1: a 75 mph sign plus 10% is 82.49999 as the plan's Float32 and 132.8 km/h as the cruise helper
+    # writes it, which shows as 83. With auto-confirm 82 is the driver's own set speed and 83 confirms the limit
+    final = float(np.float32(82.5 * CV.MPH_TO_MS)) / CV.MPH_TO_MS
+    sla = self._sla()
+    for _ in range(40):
+      self._sample(sla, 75, final, True, set_mph=83)
+    assert sla.state in ACTIVE_STATES
+    for _ in range(200):
+      self._sample(sla, 75, final, True, set_mph=82)
+    assert sla.state == SpeedLimitAssistState.inactive
+    self._sample(sla, 75, final, True, set_mph=83)
+    assert sla.state in ACTIVE_STATES
+
+  def test_without_auto_confirm_the_limit_is_confirmed_as_before(self):
+    # ICBM on the car's own ACC: the prompt is answered by the limit in whole units (82 for 82.49999), as on the base
+    final = float(np.float32(82.5 * CV.MPH_TO_MS)) / CV.MPH_TO_MS
+    CI, _ = _setup(FORD.FORD_EXPEDITION_MK4, op_long=False, icbm=True)
+    sla = SpeedLimitAssist(CI.CP, CI.CP_SP)
+    sla.enabled = True
+    self.states = []
+    assert not sla.auto_confirm
+    for _ in range(40):
+      self._sample(sla, 75, final, True, set_mph=70)
+    assert sla.state == SpeedLimitAssistState.preActive
+    self._sample(sla, 75, final, True, set_mph=82)
+    assert sla.state in ACTIVE_STATES
 
   def test_other_brand_is_not_auto_confirmed(self):
     assert not self._sla(car=HYUNDAI.HYUNDAI_SONATA).auto_confirm

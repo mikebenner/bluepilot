@@ -161,6 +161,17 @@ class SpeedLimitAssist:
 
   @property
   def target_set_speed_confirmed(self) -> bool:
+    # BluePilot: with auto-confirm the set speed confirms the limit when it shows the limit as the cruise helper writes
+    # it (tenths of a km/h, see written_kph). Read in whole units the limit can round the other way: a 75 mph sign plus
+    # 10% is 82.49999 as the plan's Float32 and shows as 83 once written, so a Set- from 83 to 82 read as the driver
+    # setting the limit, and the limit was written back over every tap. A limit the helper raises to the minimum set
+    # speed is compared as before: the minimum is not the limit. Truck: review 16.
+    if self.auto_confirm and self._has_speed_limit:
+      stored = round(self._speed_limit_final_last * CV.MS_TO_KPH, 1)
+      if stored == self.written_kph:
+        speed_conv = CV.MS_TO_KPH if self.is_metric else CV.MS_TO_MPH
+        return bool(self.v_cruise_cluster_conv == round(stored * CV.KPH_TO_MS * speed_conv))
+    # End BluePilot
     return bool(self.v_cruise_cluster_conv == self.target_set_speed_conv)
 
   @property

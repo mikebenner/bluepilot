@@ -7,12 +7,20 @@ when none is posted. The state machine alone is covered in test_icbm_op_long.py.
 """
 import unittest
 
+import numpy as np
+
 from openpilot.cereal import custom
+from openpilot.common.constants import CV
 from openpilot.sunnypilot.selfdrive.car.tests.test_unset_target_seed import LATE, ButtonType, Truck
 
 AssistState = custom.LongitudinalPlanSP.SpeedLimit.AssistState
 ACTIVE = (AssistState.active, AssistState.adapting)
 SET_PLUS, SET_MINUS = ButtonType.accelCruise, ButtonType.decelCruise
+
+
+def posted(mph: float) -> float:
+  """A posted limit as the car's Float32 speed limit field carries it, in mph."""
+  return float(np.float32(mph * CV.MPH_TO_MS)) / CV.MPH_TO_MS
 
 
 def assist_state(truck: Truck):
@@ -201,3 +209,67 @@ class TestDriversSetSpeedAndLimits(unittest.TestCase):
     self.tap(truck, SET_PLUS, limit=45)   # and a limit newly posted is applied from there as from anywhere
     self.settle(truck, 3000)
     self.assert_applied(truck, 50)
+
+  def test_a_set_minus_from_a_limit_shown_rounded_up_holds(self):
+    # review 16, Codex 1: a 75 or 25 mph sign plus 10% is 82.5 or 27.5, read as 82.49999 or 27.49999 and shown as 83 or
+    # 28 once written. The tap to 82 (27) read as the driver setting the limit, and the limit was written back over
+    # every Set- tap; a held Set- still got through. The others are the signs whose limit rounds the same both ways
+    for sign, shows in ((75, 83), (25, 28), (35, 39), (65, 72), (45, 50), (80, 88)):
+      with self.subTest(sign=sign):
+        truck = self.engaged()
+        truck.limit = posted(sign)
+        self.settle(truck)
+        self.assert_applied(truck, shows)
+        for down in (1, 2, 3):
+          self.tap(truck, SET_MINUS)
+          self.settle(truck, 600)
+          self.assert_holds(truck, shows - down)
+
+  def test_setting_a_limit_shown_rounded_up_by_hand_confirms_it(self):
+    # Set+ back onto the limit as it shows is the driver setting the limit, which the next Set- leaves again
+    for sign, shows in ((75, 83), (25, 28), (65, 72)):
+      with self.subTest(sign=sign):
+        truck = self.engaged()
+        truck.limit = posted(sign)
+        self.settle(truck)
+        self.tap(truck, SET_MINUS)
+        self.settle(truck, 600)
+        self.assert_holds(truck, shows - 1)
+        self.tap(truck, SET_PLUS)
+        self.settle(truck, 600)
+        self.assert_applied(truck, shows)
+        self.tap(truck, SET_MINUS)
+        self.settle(truck, 600)
+        self.assert_holds(truck, shows - 1)
+
+  def test_presses_after_a_limit_shown_rounded_up_won_its_sample_hold(self):
+    # review 16, Codex 1 as reported: 55 applied, one up at 56, the camera blank, a Set- on the sample a 75 is first
+    # posted (the limit is applied: 83), then four more Set- taps, each of which was put back to 83
+    truck = self.engaged()
+    truck.limit = posted(50)
+    self.settle(truck)
+    self.tap(truck, SET_PLUS)
+    self.settle(truck)
+    truck.limit = 0
+    self.settle(truck, 3000)
+    self.assert_holds(truck, 56)
+    self.tap(truck, SET_MINUS, limit=posted(75))
+    self.settle(truck, 3000)
+    self.assert_applied(truck, 83)
+    for mph in (82, 81, 80, 79):
+      self.tap(truck, SET_MINUS)
+      self.settle(truck, 800)
+      self.assert_holds(truck, mph)
+
+  def test_the_minimum_set_speed_does_not_confirm_a_limit_under_it(self):
+    # a 15 mph sign (16.5) is written as the 20 mph minimum; a driver who comes back down to 20 has not set the limit
+    truck = self.engaged(shown=25)
+    truck.limit = posted(15)
+    self.settle(truck)
+    self.assert_applied(truck, 20)
+    self.tap(truck, SET_PLUS)
+    self.settle(truck, 600)
+    self.assert_holds(truck, 21)
+    self.tap(truck, SET_MINUS)
+    self.settle(truck, 600)
+    self.assert_holds(truck, 20)
