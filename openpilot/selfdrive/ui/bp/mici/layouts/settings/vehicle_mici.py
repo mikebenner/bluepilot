@@ -99,7 +99,7 @@ class VehicleLayoutMici(NavScroller):
       return
 
     def run():
-      # Truck: through the truck's guard, which sends nothing when the data file or calibration number is missing
+      # Truck: through the truck's guard, which sends nothing when one of the steering module's part numbers is missing
       self._fw_report_result = fw_status_truck_guard.report_now()
 
     def start():

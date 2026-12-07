@@ -1,4 +1,5 @@
-"""Truck: a press sends nothing when the steering module's data file or calibration number is missing."""
+"""Truck: a press sends nothing when one of the steering module's three part numbers is missing, says when a report
+may have arrived without an answer, and leaves its outcome on the device."""
 # Truck: not upstream's. Upstream's report_now sends such a report (dongle ID and 12 VIN characters included) and
 # says "Sent"; on the truck the numbers can be missing for a whole boot (fw_status/truck_guard.py).
 import json
@@ -6,6 +7,7 @@ import os
 import tempfile
 import unittest
 
+import requests
 from opendbc.car.structs import car
 
 from openpilot.bluepilot.system.fw_status import report, truck_guard
@@ -14,6 +16,7 @@ PAD = b"\x00" * 10
 STRATEGY = (0xF188, b"ML3V-14D003-BD")
 DATA_FILE = (0xF10A, b"ML34-14D007-ABC")
 CALIBRATION = (0xF124, b"ML34-14D004-BF")
+ALL_THREE = [STRATEGY, DATA_FILE, CALIBRATION]
 
 
 def car_params(steering, brand="ford") -> bytes:
@@ -44,7 +47,8 @@ class FakeParams:
 
 
 class Response:
-  status_code = 200
+  def __init__(self, status_code):
+    self.status_code = status_code
 
 
 class TestTruckGuard(unittest.TestCase):
@@ -57,13 +61,25 @@ class TestTruckGuard(unittest.TestCase):
       self.addCleanup(setattr, report, name, getattr(report, name))
       setattr(report, name, value)
     self.posted = []
+    self.answer: int | Exception = 200  # what the stand-in post does once the body is in: a status, or it raises
 
   def post(self, url, data, headers, timeout):
     self.posted.append(data)
-    return Response()
+    if isinstance(self.answer, Exception):
+      raise self.answer
+    return Response(self.answer)
 
   def sent_report(self) -> dict:
     return json.loads(json.loads(self.posted[0].split(b"\n")[2])["extra"]["fw_status"])
+
+  def recorded(self) -> tuple[bool, str] | None:
+    """The outcome the press left in last.json (then removed, for the next sub-case), None when it left no file."""
+    if not os.path.exists(self.last):
+      return None
+    with open(self.last) as f:
+      last = json.load(f)
+    os.remove(self.last)
+    return last["sent"], last["message"]
 
   def test_a_missing_number_sends_nothing_and_says_what_to_do(self):
     cases = {
@@ -71,6 +87,8 @@ class TestTruckGuard(unittest.TestCase):
       "no steering answer at all": [],
       "no calibration": [STRATEGY, DATA_FILE],
       "no data file": [STRATEGY, CALIBRATION],
+      "no strategy": [DATA_FILE, CALIBRATION],
+      "a strategy answer that is not a part number": [(0xF188, b"\xff" * 14), DATA_FILE, CALIBRATION],
     }
     for name, steering in cases.items():
       with self.subTest(name):
@@ -79,14 +97,15 @@ class TestTruckGuard(unittest.TestCase):
         self.assertEqual(message, truck_guard.NO_NUMBERS)
         self.assertTrue("Reboot the device" in message, message)
         self.assertEqual(self.posted, [])
-        self.assertFalse(os.path.exists(self.last))
+        self.assertEqual(self.recorded(), (False, truck_guard.NO_NUMBERS))  # for a later look over SSH
 
   def test_all_three_numbers_send_once(self):
-    sent, message = truck_guard.report_now(FakeParams(car_params([STRATEGY, DATA_FILE, CALIBRATION])), post=self.post)
+    sent, message = truck_guard.report_now(FakeParams(car_params(ALL_THREE)), post=self.post)
     self.assertTrue(sent, message)
     self.assertEqual(len(self.posted), 1)
     self.assertEqual(self.sent_report()["pscm"],
                      {"strategy": "ML3V-14D003-BD", "dataFile": "ML34-14D007-ABC", "calibration": "ML34-14D004-BF"})
+    self.assertEqual(self.recorded(), (True, "Sent. Thank you!"))
 
   def test_upstreams_refusals_keep_their_text(self):
     sent, message = truck_guard.report_now(FakeParams(None), post=self.post)
@@ -97,7 +116,7 @@ class TestTruckGuard(unittest.TestCase):
 
   def test_what_was_checked_is_what_is_sent(self):
     # CarParams rewritten between the guard and the send: the send must not read it again
-    params = FakeParams(car_params([STRATEGY, DATA_FILE, CALIBRATION]), car_params([STRATEGY]))
+    params = FakeParams(car_params(ALL_THREE), car_params([STRATEGY]))
     sent, message = truck_guard.report_now(params, post=self.post)
     self.assertTrue(sent, message)
     self.assertEqual(params.reads.count("CarParams"), 1)
@@ -108,6 +127,62 @@ class TestTruckGuard(unittest.TestCase):
     self.assertFalse(sent)
     self.assertTrue(message.startswith("Not sent"), message)
     self.assertEqual(self.posted, [])
+
+  def test_a_read_timeout_says_the_report_may_have_arrived(self):
+    # the body went up and no answer came within the timeout: the server may hold the report
+    self.answer = requests.exceptions.ReadTimeout()
+    sent, message = truck_guard.report_now(FakeParams(car_params(ALL_THREE)), post=self.post)
+    self.assertFalse(sent)
+    self.assertEqual(len(self.posted), 1)
+    self.assertFalse(message.startswith("Not sent"), message)
+    self.assertFalse("no internet" in message, message)
+    self.assertTrue("no answer came in time" in message and "may have arrived" in message, message)
+    self.assertEqual(self.recorded(), (False, message))
+
+  def test_a_server_error_says_the_report_may_have_arrived(self):
+    # a gateway can answer 5xx after it took the body and passed it on
+    for status in (500, 502, 503, 504):
+      with self.subTest(status=status):
+        self.posted.clear()
+        self.answer = status
+        sent, message = truck_guard.report_now(FakeParams(car_params(ALL_THREE)), post=self.post)
+        self.assertFalse(sent)
+        self.assertEqual(len(self.posted), 1)
+        self.assertFalse(message.startswith("Not sent"), message)
+        self.assertTrue(f"the server answered {status}" in message and "may have arrived" in message, message)
+        self.assertEqual(self.recorded(), (False, message))
+
+  def test_a_connection_that_never_opened_stays_not_sent(self):
+    # requests raises ConnectionError for a failed name lookup, a refused connection and no route, and
+    # ConnectTimeout when the connection did not open in time: nothing went up, upstream's text holds
+    for error in (requests.exceptions.ConnectionError(), requests.exceptions.ConnectTimeout()):
+      with self.subTest(error=type(error).__name__):
+        self.answer = error
+        sent, message = truck_guard.report_now(FakeParams(car_params(ALL_THREE)), post=self.post)
+        self.assertEqual((sent, message), (False, f"Not sent: no internet ({type(error).__name__}). " +
+                                                  "Press Report again when the device is online."))
+        self.assertEqual(self.recorded(), (False, message))
+
+  def test_a_refusal_by_the_server_stays_not_sent(self):
+    for status in (400, 403, 429):
+      with self.subTest(status=status):
+        self.answer = status
+        sent, message = truck_guard.report_now(FakeParams(car_params(ALL_THREE)), post=self.post)
+        self.assertEqual((sent, message), (False, f"Not sent: the server answered {status}. Press Report again later."))
+
+  def test_a_press_that_sends_nothing_leaves_its_outcome_on_the_device(self):
+    # upstream keeps the outcome of a send only (report.py report_now); on the truck every press is kept
+    cases = {
+      "no car since the device started": (None, report.blocker(None)),
+      "not a Ford": (car_params(ALL_THREE, brand="toyota"), "This car isn't a Ford."),
+      "bytes the guard cannot read": (b"not a CarParams", "Not sent: ValueError. Press Report again later."),
+    }
+    for name, (raw, text) in cases.items():
+      with self.subTest(name):
+        self.assertEqual(truck_guard.report_now(FakeParams(raw), post=self.post), (False, text))
+        self.assertEqual(self.posted, [])
+        self.assertEqual(self.recorded(), (False, text))
+        self.assertEqual(report.last_text(self.last), "")  # recorded() removed it: nothing carries over
 
 
 if __name__ == "__main__":

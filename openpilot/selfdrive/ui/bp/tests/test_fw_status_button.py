@@ -23,6 +23,8 @@ class TestFwStatusButtonMici(OpenpilotTestCase):
                   mock.patch.object(gui_app, "push_widget", side_effect=self.pushed.append),
                   mock.patch.object(ui_state, "params", Params()),
                   mock.patch.object(ui_state, "update_params"),
+                  # Truck: the truck's guard keeps every press's outcome (report.save_last); a test writes none
+                  mock.patch("openpilot.bluepilot.system.fw_status.report.save_last"),
                   mock.patch("raylib_nb.get_time", return_value=0.0)):
       patch.start()
       self.addCleanup(patch.stop)
@@ -94,10 +96,11 @@ class TestFwStatusButtonMici(OpenpilotTestCase):
     Params().put("CarParams", msg.to_bytes())  # this boot's answers: the strategy alone, as the truck's logs hold today
     layout = self._layout("ford")
     with mock.patch("requests.post") as post, mock.patch.object(report, "_build_info", return_value={}), \
-         mock.patch.object(report, "save_last"):
+         mock.patch.object(report, "save_last") as save_last:
       post.return_value.status_code = 200
       layout._report_fw_status()
       self.pushed.pop()._confirm_callback()
       layout._fw_report_thread.join(5)
     post.assert_not_called()
     self.assertEqual(layout._fw_report_result, (False, truck_guard.NO_NUMBERS))
+    save_last.assert_called_once_with(False, truck_guard.NO_NUMBERS)  # the refusal is kept for a later look over SSH
