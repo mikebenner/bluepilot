@@ -83,3 +83,21 @@ class TestFwStatusButtonMici(OpenpilotTestCase):
       self.pushed.pop()  # backed out of the slider: its callback never runs
     self.assertIsNone(layout._fw_report_thread)
     report_now.assert_not_called()
+
+  # Truck: not upstream's. The slide goes through the truck's guard (fw_status/truck_guard.py).
+  def test_a_slide_without_the_steering_numbers_sends_nothing(self):
+    from opendbc.car.structs import car
+    from openpilot.bluepilot.system.fw_status import report, truck_guard
+    msg = car.CarParams.new_message()
+    msg.brand = "ford"
+    msg.carFw = [{"ecu": "eps", "fwVersion": b"ML3V-14D003-BD", "address": 0x730, "brand": "mazda", "request": [b"\x22\xf1\x88"]}]
+    Params().put("CarParams", msg.to_bytes())  # this boot's answers: the strategy alone, as the truck's logs hold today
+    layout = self._layout("ford")
+    with mock.patch("requests.post") as post, mock.patch.object(report, "_build_info", return_value={}), \
+         mock.patch.object(report, "save_last"):
+      post.return_value.status_code = 200
+      layout._report_fw_status()
+      self.pushed.pop()._confirm_callback()
+      layout._fw_report_thread.join(5)
+    post.assert_not_called()
+    self.assertEqual(layout._fw_report_result, (False, truck_guard.NO_NUMBERS))

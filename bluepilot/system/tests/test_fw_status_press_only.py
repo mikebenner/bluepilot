@@ -11,17 +11,21 @@ from openpilot.common.basedir import BASEDIR
 
 REPORT = "bluepilot/system/fw_status/report.py"
 BUTTON = "openpilot/selfdrive/ui/bp/mici/layouts/settings/vehicle_mici.py"
-PACKAGE = {"bluepilot/system/fw_status/__init__.py", REPORT}
+GUARD = "bluepilot/system/fw_status/truck_guard.py"  # the truck's refusal of a report without the steering numbers
+PACKAGE = {"bluepilot/system/fw_status/__init__.py", REPORT, GUARD}
 # every file that may name the report: the package, the one button, and their tests
 ALLOWED = PACKAGE | {
   BUTTON,
   "bluepilot/system/tests/test_fw_status_press_only.py",
   "bluepilot/system/tests/test_fw_status_report.py",
+  "bluepilot/system/tests/test_fw_status_truck_guard.py",
   "openpilot/selfdrive/ui/bp/tests/test_fw_status_button.py",
 }
-# how many calls of each function a file may hold: one send, made by report_now, which the button alone calls
+# how many calls of each function a file may hold: one send, made by report_now, which the guard alone calls, which
+# the button alone calls
 CALLS = {
   REPORT: {"send": 1, "report_now": 0},
+  GUARD: {"send": 0, "report_now": 1},
   BUTTON: {"send": 0, "report_now": 1},
 }
 
@@ -51,7 +55,7 @@ class TestFwStatusPressOnly(unittest.TestCase):
     naming = git("grep", "-z", "-l", "-I", "--untracked", "-e", "fw_status")
     self.assertEqual(naming - ALLOWED, set(), "a file outside the button and its tests names the firmware report")
 
-  def test_the_package_holds_the_report_alone(self):
+  def test_the_package_holds_the_report_and_its_guard_alone(self):
     # a module inside the package can import the report without naming the package
     files = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "bluepilot/system/fw_status")
     self.assertEqual(files, PACKAGE)
@@ -65,10 +69,10 @@ class TestFwStatusPressOnly(unittest.TestCase):
         with self.subTest(file=path, call=name):
           self.assertEqual(found.get(name, 0), count)
 
-  def test_importing_the_report_starts_nothing(self):
+  def test_importing_the_report_and_its_guard_starts_nothing(self):
     code = "; ".join([
       "import sys, threading",
-      "import openpilot.bluepilot.system.fw_status.report",
+      "import openpilot.bluepilot.system.fw_status.report, openpilot.bluepilot.system.fw_status.truck_guard",
       "assert 'sentry_sdk' not in sys.modules, 'crash client loaded'",
       "assert 'openpilot.bluepilot.system.sentry' not in sys.modules, 'crash reporting loaded'",
       "assert threading.active_count() == 1, 'a thread was started'",

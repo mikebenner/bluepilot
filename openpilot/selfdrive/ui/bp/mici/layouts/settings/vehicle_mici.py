@@ -5,7 +5,7 @@ import threading
 from collections.abc import Callable
 
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
-from openpilot.bluepilot.system.fw_status import report as fw_status_report
+from openpilot.bluepilot.system.fw_status import truck_guard as fw_status_truck_guard
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.bp.mici.widgets.button_bp import BigButtonBP, BigParamControlBP
 from openpilot.selfdrive.ui.bp.mici.widgets.floatbutton import BigParamFloatControl
@@ -99,7 +99,8 @@ class VehicleLayoutMici(NavScroller):
       return
 
     def run():
-      self._fw_report_result = fw_status_report.report_now()
+      # Truck: through the truck's guard, which sends nothing when the data file or calibration number is missing
+      self._fw_report_result = fw_status_truck_guard.report_now()
 
     def start():
       if self._fw_report_thread is None:
