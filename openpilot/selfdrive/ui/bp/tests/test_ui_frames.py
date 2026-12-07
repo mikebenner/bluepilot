@@ -73,7 +73,8 @@ class TestUiFrames(unittest.TestCase):
     self._check("mici", "onroad/", 19 + 15 + 11 + 1)
 
   def test_mici_settings(self):
-    self._check("mici", "settings/", 98)
+    # Firmware Status adds the button press and the confirmation dialog to the settings walk.
+    self._check("mici", "settings/", 98 + 2)
 
   def test_mici_home_pages(self):
     # the page order, the Driving Models page in each state, the page gone while in view, its tap
