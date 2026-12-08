@@ -2,10 +2,12 @@
 may have arrived without an answer, and leaves its outcome on the device."""
 # Truck: not upstream's. Upstream's report_now sends such a report (dongle ID and 12 VIN characters included) and
 # says "Sent"; on the truck the numbers can be missing for a whole boot (fw_status/truck_guard.py).
+import io
 import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import requests
 from opendbc.car.structs import car
@@ -151,6 +153,30 @@ class TestTruckGuard(unittest.TestCase):
         self.assertTrue(message.startswith("Not confirmed"), message)
         self.assertFalse("no internet" in message, message)
         self.assertTrue(type(error).__name__ in message and "may have arrived" in message, message)
+        self.assertEqual(self.recorded(), (False, message))
+
+  def test_a_redirect_is_not_followed(self):
+    # the real requests.post over a stand-in connection: the report goes to the developers' server once and to no
+    # other place, and a page reached by a redirect does not count as "Sent"
+    for status in (301, 302, 303, 307, 308):
+      with self.subTest(status=status):
+        went_to = []
+
+        def answer(adapter, request, went_to=went_to, status=status, **kwargs):
+          went_to.append((request.method, request.url))
+          r = requests.Response()
+          r.status_code = status if len(went_to) == 1 else 200
+          r.headers["Location"] = "https://elsewhere.invalid/landing"
+          r.url, r.request, r.raw = request.url, request, io.BytesIO()
+          r._content, r._content_consumed = b"", True
+          return r
+
+        with mock.patch.object(requests.adapters.HTTPAdapter, "send", answer):
+          sent, message = truck_guard.report_now(FakeParams(car_params(ALL_THREE)))
+        self.assertEqual(len(went_to), 1, went_to)
+        self.assertEqual(went_to[0][0], "POST")
+        self.assertFalse("elsewhere" in went_to[0][1])
+        self.assertEqual((sent, message), (False, f"Not sent: the server answered {status}. Press Report again later."))
         self.assertEqual(self.recorded(), (False, message))
 
   def test_the_heading_follows_the_text(self):

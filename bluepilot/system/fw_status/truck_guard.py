@@ -4,7 +4,8 @@ Not upstream's. The report exists to carry the steering module's three part numb
 module does not answer every query that starts with tester present, as the two new reads (F10A, F124) do, and
 CarParamsCache keeps the first query's answers until the device reboots. Upstream's report_now would then send the
 dongle ID and the 12 VIN characters with two empty numbers, and say "Sent". Through this guard that press sends
-nothing and says what to do. Every other case is upstream's report_now, with two additions that send nothing more:
+nothing and says what to do. Every other case is upstream's report_now, with three additions that send nothing more:
+a redirect from the server is not followed,
 where upstream says "Not sent" although the report may be on the server, the text says so, and every press leaves
 its outcome in upstream's last.json, a refused one included.
 """
@@ -80,6 +81,13 @@ def _press(params, post) -> tuple[bool, str]:
     return False, f"Not sent: {type(e).__name__}. Press Report again later."
   if refuse:
     return False, NO_NUMBERS
+  if post is None:
+    # A redirect is not followed. requests would post the report again to wherever a 307 or 308 points, and after a
+    # 301, 302 or 303 it fetches the new page and upstream reads that page's 200 as "Sent". Not followed, the answer
+    # reaches upstream as its status: "Not sent: the server answered 302".
+    import functools
+    import requests
+    post = functools.partial(requests.post, allow_redirects=False)
   sent, message = report.report_now(params, post=post)
   if not sent:
     message = unconfirmed(message) or message
