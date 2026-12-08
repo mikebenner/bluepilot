@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 import requests
+import requests.adapters
 from opendbc.car.structs import car
 
 from openpilot.bluepilot.system.fw_status import report, truck_guard
