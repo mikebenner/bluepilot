@@ -104,3 +104,23 @@ class TestFwStatusButtonMici(OpenpilotTestCase):
     post.assert_not_called()
     self.assertEqual(layout._fw_report_result, (False, truck_guard.NO_NUMBERS))
     save_last.assert_called_once_with(False, truck_guard.NO_NUMBERS)  # the refusal is kept for a later look over SSH
+
+  # Truck: not upstream's. A report that may have arrived is not called "not sent" on the button or the page.
+  def test_an_unconfirmed_send_is_not_called_not_sent(self):
+    from openpilot.selfdrive.ui.bp.mici.layouts.settings import vehicle_mici
+    cases = {"Not sent: no internet (ReadTimeout). Press Report again when the device is online.": "not confirmed",
+             "Not sent: the server answered 503. Press Report again later.": "not confirmed",
+             "Not sent: no internet (ConnectionError). Press Report again when the device is online.": "not sent"}
+    for upstreams, heading in cases.items():
+      with self.subTest(upstreams=upstreams):
+        layout = self._layout("ford")
+        with mock.patch.object(vehicle_mici.fw_status_truck_guard, "_press",
+                               side_effect=lambda params, post, text=upstreams:
+                                 (False, vehicle_mici.fw_status_truck_guard.unconfirmed(text) or text)), \
+             mock.patch.object(vehicle_mici, "SettingDescriptionDialog") as dialog:
+          layout._report_fw_status()
+          self.pushed.pop()._confirm_callback()
+          layout._fw_report_thread.join(5)
+          layout._check_fw_report_done()
+        self.assertEqual(dialog.call_args.args[0], heading)
+        self.assertEqual(dialog.call_args.args[1].startswith("Not confirmed"), heading == "not confirmed")

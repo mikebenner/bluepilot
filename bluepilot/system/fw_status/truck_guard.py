@@ -16,12 +16,18 @@ NO_NUMBERS = ("Not sent: the steering module didn't answer all of its part numbe
               "Reboot the device, turn the car on, then report again.")
 UNCONFIRMED = "Not confirmed: {}. The report may have arrived; pressing Report again may send it a second time."
 # Upstream's send (report.py) gives the guard a text and nothing else: the class name of what the post raised, or the
-# status the server answered. These two are the ones after which the report may be on the server all the same: the
-# connection opened and no answer came in time, and a 5xx, which a gateway gives after it took the report. Every
+# status the server answered. These are the ones after which the report may be on the server all the same: the
+# connection opened and no answer came in time, an answer that began and was cut short or could not be decoded (the
+# server answers only after it has the report), and a 5xx, which a gateway gives after it took the report. Every
 # other name keeps upstream's "Not sent". ConnectTimeout: the connection never opened. ConnectionError: requests
 # raises it for a failed name lookup, a refused connection and no route, and also for a connection dropped after the
 # report went up; the name does not tell those apart, so that last case still reads "Not sent".
-_READ_TIMEOUT = "Not sent: no internet (ReadTimeout). Press Report again when the device is online."
+_AFTER_THE_UPLOAD = {
+  "ReadTimeout": "no answer came in time",
+  "ChunkedEncodingError": "the server's answer was cut short",
+  "ContentDecodingError": "the server's answer could not be read",
+}
+_RAISED = re.compile(r"Not sent: no internet \((\w+)\)\. Press Report again when the device is online\.")
 _SERVER_ERROR = re.compile(r"Not sent: the server answered (5\d\d)\. Press Report again later\.")
 
 
@@ -46,11 +52,16 @@ def numbers_missing(CP) -> bool:
 
 def unconfirmed(message: str) -> str | None:
   """What to show in place of one of upstream's "Not sent" texts when the report may have arrived, else None."""
-  if message == _READ_TIMEOUT:
-    return UNCONFIRMED.format("no answer came in time (ReadTimeout)")
+  if (raised := _RAISED.fullmatch(message)) is not None and raised.group(1) in _AFTER_THE_UPLOAD:
+    return UNCONFIRMED.format(f"{_AFTER_THE_UPLOAD[raised.group(1)]} ({raised.group(1)})")
   if (answered := _SERVER_ERROR.fullmatch(message)) is not None:
     return UNCONFIRMED.format(f"the server answered {answered.group(1)}")
   return None
+
+
+def heading(message: str) -> str:
+  """The short word the button and the outcome page show over a failed press's text."""
+  return "not confirmed" if message.startswith("Not confirmed") else "not sent"
 
 
 def _press(params, post) -> tuple[bool, str]:

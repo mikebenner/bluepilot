@@ -139,6 +139,28 @@ class TestTruckGuard(unittest.TestCase):
     self.assertTrue("no answer came in time" in message and "may have arrived" in message, message)
     self.assertEqual(self.recorded(), (False, message))
 
+  def test_an_answer_cut_short_says_the_report_may_have_arrived(self):
+    # the server answers only once it has the body: an answer that began and broke off leaves the report with it
+    for error in (requests.exceptions.ChunkedEncodingError(), requests.exceptions.ContentDecodingError()):
+      with self.subTest(error=type(error).__name__):
+        self.posted.clear()
+        self.answer = error
+        sent, message = truck_guard.report_now(FakeParams(car_params(ALL_THREE)), post=self.post)
+        self.assertFalse(sent)
+        self.assertEqual(len(self.posted), 1)
+        self.assertTrue(message.startswith("Not confirmed"), message)
+        self.assertFalse("no internet" in message, message)
+        self.assertTrue(type(error).__name__ in message and "may have arrived" in message, message)
+        self.assertEqual(self.recorded(), (False, message))
+
+  def test_the_heading_follows_the_text(self):
+    self.assertEqual(truck_guard.heading(truck_guard.UNCONFIRMED.format("no answer came in time (ReadTimeout)")),
+                     "not confirmed")
+    for message in (truck_guard.NO_NUMBERS, "Not sent: the server answered 403. Press Report again later.",
+                    "Not sent: no internet (ConnectionError). Press Report again when the device is online."):
+      with self.subTest(message=message):
+        self.assertEqual(truck_guard.heading(message), "not sent")
+
   def test_a_server_error_says_the_report_may_have_arrived(self):
     # a gateway can answer 5xx after it took the body and passed it on
     for status in (500, 502, 503, 504):

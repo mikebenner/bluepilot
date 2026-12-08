@@ -120,11 +120,13 @@ class VehicleLayoutMici(NavScroller):
       return
     self._fw_report_thread = None
     ok, message = self._fw_report_result or (False, "Not sent: the report stopped unexpectedly.")
-    self.fw_report_btn.set_value(tr("sent") if ok else tr("not sent"))
+    # Truck: "not confirmed" over the guard's text for a report that may have arrived, where upstream has "not sent"
+    failed = tr(fw_status_truck_guard.heading(message))
+    self.fw_report_btn.set_value(tr("sent") if ok else failed)
     if ok:
       gui_app.push_widget(BigDialog(tr("sent"), tr("thank you!")))
     else:
-      gui_app.push_widget(SettingDescriptionDialog(tr("not sent"), message))
+      gui_app.push_widget(SettingDescriptionDialog(failed, message))
 
   def _update_state(self):
     super()._update_state()

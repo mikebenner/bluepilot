@@ -26,8 +26,8 @@ ALLOWED = PACKAGE | {
 # in the file that hands it over.
 REFERENCES = {
   REPORT: {"send": 1, "report_now": 0},
-  GUARD: {"send": 0, "report_now": 1},
-  BUTTON: {"send": 0, "report_now": 1},
+  GUARD: {"send": 0, "report_now": 1, "_press": 1},  # _press is the guard's function that reaches upstream's report_now
+  BUTTON: {"send": 0, "report_now": 1, "_press": 0},
 }
 
 
@@ -85,6 +85,7 @@ class TestFwStatusPressOnly(unittest.TestCase):
       "go = fw_status_truck_guard.report.report_now\nthreading.Thread(target=go).start()": "report_now",
       "from openpilot.bluepilot.system.fw_status.report import report_now as go\nthreading.Timer(60, go).start()": "report_now",
       "ui_state.add_offroad_transition_callback(report.report_now)": "report_now",
+      "threading.Timer(60, fw_status_truck_guard._press, (None, None)).start()": "_press",
     }
     for source, name in handed_over.items():
       with self.subTest(source=source):
