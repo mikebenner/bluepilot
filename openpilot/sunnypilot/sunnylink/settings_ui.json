@@ -2335,6 +2335,86 @@
           ]
         },
         {
+          "key": "FordLowSpeedDampening_ang",
+          "widget": "option",
+          "title": "[Lateral Tuning] Low Speed Low Curve Adjustment Factor (Angle)",
+          "description": "Scales the steering command on gentle curves (radius over about 1400 m) at low speed in angle mode; it blends into the high speed low curve factor by 60 mph. If the car runs wide on gentle curves below 45 mph, increase. If it wanders on straight roads at those speeds, reduce. Default 1.0.",
+          "min": 0.5,
+          "max": 1.5,
+          "step": 0.01,
+          "visibility": [
+            {
+              "type": "param",
+              "key": "FordPrefLateralControl",
+              "equals": 1
+            }
+          ]
+        },
+        {
+          "key": "FordPlanBlendHighSpeed_ang",
+          "widget": "option",
+          "title": "[Lateral Tuning] High Speed Plan Blend (Angle)",
+          "description": "Angle mode steers on a mix of the driving model's steering request and its predicted path; this is the predicted path's share from 55 mph (it stays 0.5 up to 40 mph). Lower follows the model's request more closely and sooner. If the car weaves slowly side to side on the highway, reduce. If the wheel gets busy, raise. Default 0.5.",
+          "min": 0.0,
+          "max": 0.5,
+          "step": 0.05,
+          "visibility": [
+            {
+              "type": "param",
+              "key": "FordPrefLateralControl",
+              "equals": 1
+            }
+          ]
+        },
+        {
+          "key": "FordPlanBlendLowSpeed_ang",
+          "widget": "option",
+          "title": "[Lateral Tuning] Low Speed Plan Blend (Angle)",
+          "description": "The predicted path's share of the steering command up to 40 mph (see High Speed Plan Blend; between 40 and 55 mph the two are mixed). Lower follows the model's request more closely and sooner. If the car turns in late on tight curves or keeps turning after them, reduce. If the wheel gets busy in town, raise. Default 0.5.",
+          "min": 0.0,
+          "max": 0.5,
+          "step": 0.05,
+          "visibility": [
+            {
+              "type": "param",
+              "key": "FordPrefLateralControl",
+              "equals": 1
+            }
+          ]
+        },
+        {
+          "key": "FordLaneTrimFadeRadius_ang",
+          "widget": "option",
+          "title": "[Lateral Tuning] Lane Centering Fade Radius, m (Angle)",
+          "description": "The lane centering trim has no effect on curves tighter than this radius and its full effect on curves gentler than twice this radius, so it stops pushing against the model's line through tight turns. 400 keeps it on highway curves and fades it out in town turns. 0 turns the fade off.",
+          "min": 0.0,
+          "max": 1000.0,
+          "step": 50.0,
+          "visibility": [
+            {
+              "type": "param",
+              "key": "FordPrefLateralControl",
+              "equals": 1
+            }
+          ]
+        },
+        {
+          "key": "FordLowSpeedFloor_ang",
+          "widget": "option",
+          "title": "[Lateral Tuning] Low Speed Floor, mph (Angle)",
+          "description": "Below this speed, angle mode builds the steering command as if the car were at this speed, so the command stops shrinking as the car slows. For steering that responds the same to a path angle at every speed below about 45 mph. Fades out below 20 mph. 0 turns it off.",
+          "min": 0.0,
+          "max": 50.0,
+          "step": 0.5,
+          "visibility": [
+            {
+              "type": "param",
+              "key": "FordPrefLateralControl",
+              "equals": 1
+            }
+          ]
+        },
+        {
           "key": "lane_change_factor_high_ang",
           "widget": "option",
           "title": "[Lateral Tuning] Lane Change Factor High (Angle)",
