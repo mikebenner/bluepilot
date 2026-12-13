@@ -28,6 +28,15 @@ MAP_LIMIT_HOLD_CAMERA_OLD = 200.  # m the map must have been preferred over the 
 MAP_LIMIT_HOLD_MAX_CAMERA_BELOW = 4.5  # m/s (10 mph): an old camera limit further below the map's than this is used all the same
 MAP_LIMIT_HOLD_MAX_STEP = 1.  # s between two updates beyond which both of those distances are counted from zero again
 
+# A lower map limit that mapd itself says ends within this distance, with the limit from before it (or a higher one)
+# back after it, is a stretch of map data too short to be a posted change: a way mistagged (50 for 50 mph read as
+# 50 km/h) or a short connector way. The limit from before it stays until that stretch ends, for at most 1.5 x this
+# driven. The camera reading a new limit ends it at once.
+# mapd gives the distance to the limit ahead in a straight line, so on a winding road the stretch can be longer along
+# the road than this; the 1.5 x cap on distance driven and a camera reading still end it.
+MAP_ISLAND_MAX_LENGTH = 200.  # m (Mike, 2026-12-12; the longest seen was announced 133 m long)
+MAP_ISLAND_AHEAD_TOLERANCE = CV.KPH_TO_MS  # m/s: a limit ahead this much under the one before still counts as it
+
 
 class SpeedLimitResolver:
   limit_solutions: dict[custom.LongitudinalPlanSP.SpeedLimit.Source, float]
@@ -86,6 +95,11 @@ class SpeedLimitResolver:
     self.v_ego = 0.
     self._hold_update_t: float | None = None  # s, the model frame time of the last update
     self._reset_map_limit_hold()
+
+    # a lower map limit on a stretch too short to be a posted change (see _map_island)
+    self._island: tuple[float, float, float] | None = None  # (the map's limit on it, the limit kept, the camera's then)
+    self._island_driven = 0.  # m
+    self._island_update_t: float | None = None  # s, the model frame time of the last update, for the distance driven
 
   def _reset_map_limit_hold(self) -> None:
     self._hold_limit = 0.  # m/s, the map's last limit
@@ -210,6 +224,7 @@ class SpeedLimitResolver:
 
     gps_fix_age = time.monotonic() - gps_data.unixTimestampMillis * 1e-3
     if gps_fix_age > LIMIT_MAX_MAP_DATA_AGE:
+      self._map_island(sm, 0., 0., 0.)  # Truck: no limit from the map on this update, for the island's bookkeeping
       return
 
     speed_limit = map_data.speedLimit if map_data.speedLimitValid else 0.
@@ -224,6 +239,7 @@ class SpeedLimitResolver:
     distance_since_fix = self.v_ego * (time.monotonic() - gps_data.unixTimestampMillis * 1e-3)
     distance_to_speed_limit_ahead = max(0., map_data.speedLimitAheadDistance - distance_since_fix)
 
+    speed_limit = self._map_island(sm, speed_limit, next_speed_limit, map_data.speedLimitAheadDistance)
     self.limit_solutions[SpeedLimitSource.map] = speed_limit
     self.distance_solutions[SpeedLimitSource.map] = 0.
 
@@ -235,6 +251,62 @@ class SpeedLimitResolver:
       if distance_to_speed_limit_ahead <= adapt_distance:
         self.limit_solutions[SpeedLimitSource.map] = next_speed_limit
         self.distance_solutions[SpeedLimitSource.map] = distance_to_speed_limit_ahead
+
+  def _island_step(self, sm: messaging.SubMaster) -> float:
+    """m driven since the last update, by the model frames' own times (a frame the planner missed was driven all the
+    same), as the map-limit hold counts it; one model frame when the messages carry no frame times."""
+    try:
+      t = float(sm.logMonoTime['modelV2']) * 1e-9
+    except (AttributeError, KeyError, TypeError, ValueError):
+      t = None
+    dt = DT_MDL if t is None or self._island_update_t is None else max(t - self._island_update_t, 0.)  # all of it
+    if t is not None:
+      self._island_update_t = t if self._island_update_t is None else max(t, self._island_update_t)
+    return max(self.v_ego, 0.) * dt
+
+  def _map_island(self, sm: messaging.SubMaster, speed_limit: float, next_speed_limit: float, next_distance: float) -> float:
+    """The map's current limit, or the limit in force before it while the map gives a lower one on a stretch it says is
+    short.
+
+    A, the limit in force, is what the resolver gave on its last update, whatever the source. A stretch starts where the
+    map gives B under A on a message that also gives a limit ahead at or above A within MAP_ISLAND_MAX_LENGTH, and the
+    camera does not read a limit under A (both less MAP_ISLAND_AHEAD_TOLERANCE, for a sign or a way in the other
+    units). While the map keeps giving B, A stays the map's limit. The stretch ends when the map gives another limit
+    than B, the camera reads a limit under A, A stops being in force (or something higher), or the car has driven
+    1.5 x MAP_ISLAND_MAX_LENGTH on it, counted across gaps in the map data and across one stretch following another.
+    Through a gap the map-limit hold carries what it carries, A here; the cap is applied when the map gives B again, a
+    fresh reading: changing the limit in the gap itself would look to Speed Limit Assist like a new posted limit and
+    undo a set speed the driver lowered (review round 2)."""
+    car_limit = self.limit_solutions[SpeedLimitSource.car]
+    in_force = self.speed_limit  # resolved on the last update
+    step = self._island_step(sm)
+
+    driven_before = 0.  # m already driven on a stretch that ends here, for one that starts right after it
+    if self._island is not None:
+      low, keep, camera = self._island
+      self._island_driven += step
+      reading_under = 0. < car_limit < keep - MAP_ISLAND_AHEAD_TOLERANCE and car_limit != camera
+      over = self._island_driven > 1.5 * MAP_ISLAND_MAX_LENGTH
+      kept = in_force >= keep - MAP_ISLAND_AHEAD_TOLERANCE
+      if speed_limit <= 0.:  # a gap: the hold (map-first) carries the map's last solution, here A
+        if reading_under or not kept:
+          self._island = None
+        return speed_limit
+      if speed_limit == low and not (over or reading_under or not kept):
+        return keep
+      self._island, driven_before = None, self._island_driven
+      if speed_limit == low:  # longer than the map said, a sign read on it, or A no longer in force: a real limit
+        return speed_limit
+
+    if speed_limit <= 0.:
+      return speed_limit
+    before = in_force
+    camera_below = 0. < car_limit < before - MAP_ISLAND_AHEAD_TOLERANCE
+    if (0. < speed_limit < before and next_speed_limit >= before - MAP_ISLAND_AHEAD_TOLERANCE and
+        0. < next_distance <= MAP_ISLAND_MAX_LENGTH and not camera_below and driven_before < 1.5 * MAP_ISLAND_MAX_LENGTH):
+      self._island, self._island_driven = (speed_limit, before, car_limit), driven_before
+      return before
+    return speed_limit
 
   def _get_source_solution_according_to_policy(self) -> custom.LongitudinalPlanSP.SpeedLimit.Source:
     sources_for_policy = self._policy_to_sources_map[Policy(self.policy)]

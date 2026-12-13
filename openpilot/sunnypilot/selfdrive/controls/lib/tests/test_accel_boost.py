@@ -13,16 +13,22 @@ from openpilot.common.test import OpenpilotTestCase
 
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
 from openpilot.sunnypilot.selfdrive.controls.lib.accel_boost import AccelBoostSP, ACCEL_BOOST_BUILD, ACCEL_BOOST_MAX, MODEL_SLOWS, \
-  MODEL_SLOWS_CLEAR
+  MODEL_SLOWS_CLEAR, MODEL_BEND, MODEL_BEND_CLEAR, MODEL_BEND_HOLD, get_bend_lat_accel
 
 ACCEL_BOOST_BUILD_STEP = ACCEL_BOOST_BUILD * DT_MDL
 
 
-def make_sm(brake_prob=0.05, gas_prob=0.3, lat_accel=0.0, v_ego=30.0, personality=0, enabled=True, should_stop=False):
+def make_sm(brake_prob=0.05, gas_prob=0.3, lat_accel=0.0, v_ego=30.0, personality=0, enabled=True, should_stop=False,
+            lat_ahead=0.0, lat_ahead_t=3.0, plan_t=None, plan_z=None, plan_v=None):
+  """lat_ahead: the model's planned lateral accel around lat_ahead_t s (straight elsewhere); plan_*: the arrays as given"""
   meta = SimpleNamespace(disengagePredictions=SimpleNamespace(brakePressProbs=[0.0, brake_prob, 0.0, 0.0, 0.0, 0.0],
                                                               gasPressProbs=[0.0, gas_prob, 0.0, 0.0, 0.0, 0.0]))
   action = SimpleNamespace(shouldStop=should_stop, desiredCurvature=lat_accel / v_ego ** 2)
-  return {'modelV2': SimpleNamespace(meta=meta, action=action), 'carState': SimpleNamespace(vEgo=v_ego),
+  ts = [10.0 * (i / 32) ** 2 for i in range(33)]
+  z = [lat_ahead / v_ego if abs(t - lat_ahead_t) < 0.3 else 0.0 for t in ts]
+  ori = SimpleNamespace(t=ts if plan_t is None else plan_t, z=z if plan_z is None else plan_z)
+  vel = SimpleNamespace(x=[v_ego] * 33 if plan_v is None else plan_v)
+  return {'modelV2': SimpleNamespace(meta=meta, action=action, orientationRate=ori, velocity=vel), 'carState': SimpleNamespace(vEgo=v_ego),
           'selfdriveState': SimpleNamespace(enabled=enabled, personality=personality)}
 
 
@@ -95,8 +101,12 @@ class TestAccelBoostSP(OpenpilotTestCase):
     for _ in range(100):
       boost.update(sm, 0.0, 0.0)
     boost.update(sm, -0.5, -0.5)
+    hold = round(MODEL_BEND_HOLD / DT_MDL)   # upstream's curve slowdown is a bend: the bend gate's hold runs from it
+    for _ in range(hold - 1):
+      boost.update(sm, 0.0, 0.0)
+    assert boost.total_boost == 0.0
     boost.update(sm, 0.0, 0.0)
-    assert abs(boost.total_boost - 0.01) < 1e-6   # from zero, at the build rate
+    assert abs(boost.total_boost - 0.01) < 1e-6   # then from zero, at the build rate
 
   # Truck: the model's own request to slow, however gentle, goes out unchanged
   @parameterized.expand([(-0.06,), (-0.1,), (-0.19,), (-0.5,)])
@@ -193,8 +203,112 @@ class TestAccelBoostSP(OpenpilotTestCase):
     for _ in range(100):
       boost.update(sm, -0.5, 0.0)
     boost.reset()
-    boost.update(sm, 0.0, 0.0)   # starts from this frame's request, not from the old -0.5
+    for _ in range(round(MODEL_BEND_HOLD / DT_MDL)):   # the bend hold a reset starts
+      boost.update(sm, 0.0, 0.0)
+    assert not boost.model_slows   # the smoothing started from 0.0, not from the old -0.5
     assert abs(boost.total_boost - 0.01) < 1e-6
+
+  def test_a_bend_in_the_plan_closes_the_gate(self):
+    assert settle(make_sm(lat_ahead=MODEL_BEND)) == 0.0
+    assert settle(make_sm(lat_ahead=MODEL_BEND, lat_ahead_t=5.8)) == 0.0
+
+  def test_a_bend_only_past_the_horizon_does_not(self):
+    assert abs(settle(make_sm(lat_ahead=2.0, lat_ahead_t=8.0)) - ACCEL_BOOST_MAX[0]) < 1e-6
+
+  def test_just_under_the_line_does_not(self):
+    assert abs(settle(make_sm(lat_ahead=MODEL_BEND - 0.01)) - ACCEL_BOOST_MAX[0]) < 1e-6
+
+  def test_the_gate_opens_after_the_hold(self):
+    boost = AccelBoostSP()
+    for _ in range(50):
+      boost.update(make_sm(lat_ahead=1.2), 0.0, 0.0)
+    assert boost.model_bend and boost.boost == 0.0
+    hold = round(MODEL_BEND_HOLD / DT_MDL)
+    for _ in range(hold - 1):
+      boost.update(make_sm(), 0.0, 0.0)
+    assert boost.model_bend and boost.boost == 0.0
+    boost.update(make_sm(), 0.0, 0.0)
+    assert not boost.model_bend
+    assert abs(boost.boost - ACCEL_BOOST_BUILD_STEP) < 1e-9   # builds again at the build rate
+
+  def test_a_frame_between_the_lines_starts_the_hold_again(self):
+    boost = AccelBoostSP()
+    for _ in range(50):
+      boost.update(make_sm(lat_ahead=1.2), 0.0, 0.0)
+    hold = round(MODEL_BEND_HOLD / DT_MDL)
+    for _ in range(hold - 5):
+      boost.update(make_sm(), 0.0, 0.0)
+    boost.update(make_sm(lat_ahead=(MODEL_BEND + MODEL_BEND_CLEAR) / 2), 0.0, 0.0)
+    for _ in range(hold - 1):
+      boost.update(make_sm(), 0.0, 0.0)
+    assert boost.model_bend
+    boost.update(make_sm(), 0.0, 0.0)
+    assert not boost.model_bend
+
+  def test_a_bend_releases_a_built_boost_at_the_release_rate(self):
+    boost = AccelBoostSP()
+    for _ in range(100):
+      boost.update(make_sm(), 0.0, 0.0)
+    outs = [boost.update(make_sm(lat_ahead=1.0), 0.1, 0.0) for _ in range(10)]
+    assert all(a - b <= 1.0 * DT_MDL + 1e-9 for a, b in zip(outs, outs[1:], strict=False))
+    assert abs(outs[-1] - 0.1) < 1e-9
+
+  def test_a_predicted_gas_press_does_not_reopen_in_a_bend(self):
+    assert settle(make_sm(brake_prob=0.5, gas_prob=0.9, lat_ahead=1.0)) == 0.0
+
+  def test_a_reset_starts_the_bend_hold_again(self):
+    boost = AccelBoostSP()
+    for _ in range(30):
+      boost.update(make_sm(lat_ahead=1.2), 0.0, 0.0)
+    boost.update(make_sm(lat_ahead=0.7), 0.0, 0.0)
+    boost.update(make_sm(enabled=False), 0.0, 0.0)   # a moment disengaged, or any reset, inside the bend
+    for _ in range(50):
+      boost.update(make_sm(lat_ahead=0.7), 0.0, 0.0)   # still between the lines: stays closed
+    assert boost.model_bend and boost.boost == 0.0
+    hold = round(MODEL_BEND_HOLD / DT_MDL)
+    for _ in range(hold - 1):
+      boost.update(make_sm(), 0.0, 0.0)
+    assert boost.boost == 0.0
+    boost.update(make_sm(), 0.0, 0.0)
+    assert abs(boost.boost - ACCEL_BOOST_BUILD_STEP) < 1e-9
+
+  @parameterized.expand([([0.0, float('nan')], [0.0, 0.1], [20.0, 20.0]), ([0.0, 3.0], [0.0, 0.1], [20.0]), ([0.0], [0.0], [20.0]),
+                         ([0.0, 3.0], [0.0, 0.0], [20.0, 20.0])])
+  def test_a_partial_or_misaligned_plan_is_not_a_clear_one(self, t, z, v):
+    assert get_bend_lat_accel(make_sm(plan_t=t, plan_z=z, plan_v=v)['modelV2']) == float('inf')
+
+  @parameterized.expand([('brake',), ('gas',), ('curvature',)])
+  def test_a_probability_or_curvature_that_is_not_a_number_is_a_reset(self, which):
+    sm = make_sm()
+    if which == 'curvature':
+      sm['modelV2'].action.desiredCurvature = float('nan')
+    else:
+      getattr(sm['modelV2'].meta.disengagePredictions, which + 'PressProbs')[1] = float('nan')
+    boost = AccelBoostSP()
+    out = boost.update(sm, 0.1, 0.0)
+    assert out == 0.1 and boost.boost == 0.0 and boost.model_bend
+
+  @parameterized.expand([([], [], []), ([0.0, 1.0], [float('nan'), 0.0], [30.0, 30.0]), ([0.0], [0.0], [float('inf')])])
+  def test_a_missing_or_broken_plan_closes_the_gate(self, t, z, v):
+    assert get_bend_lat_accel(make_sm(plan_t=t, plan_z=z, plan_v=v)['modelV2']) == float('inf')
+    assert settle(make_sm(plan_t=t, plan_z=z, plan_v=v)) == 0.0
+
+  def test_a_lane_change_on_a_straight_keeps_the_boost(self):
+    assert abs(settle(make_sm(lat_ahead=0.7, lat_ahead_t=2.0)) - ACCEL_BOOST_MAX[0]) < 1e-6
+
+  def test_the_slows_gate_still_works_with_it(self):
+    assert settle(make_sm(), request=-0.1) == 0.0
+    assert settle(make_sm(should_stop=True, lat_ahead=1.0)) == 0.0
+
+  def test_after_upstreams_curve_slowdown_a_gentle_bend_still_keeps_the_gate_closed(self):
+    boost = AccelBoostSP()
+    for _ in range(100):
+      boost.update(make_sm(), 0.0, 0.0)
+    for _ in range(20):
+      boost.update(make_sm(lat_ahead=1.5), -0.3, -0.3)
+    for _ in range(100):   # the offset is gone but the plan still shows 0.7: between the lines, the hold keeps restarting
+      boost.update(make_sm(lat_ahead=0.7), 0.0, 0.0)
+    assert boost.model_bend and boost.boost == 0.0
 
   def test_param_switch(self):
     params = Params()
