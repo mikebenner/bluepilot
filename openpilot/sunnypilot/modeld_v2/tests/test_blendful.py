@@ -81,6 +81,105 @@ class TestBlendful(OpenpilotTestCase):
     assert bottom > 0.5 * before  # keeps latched through flicker
     assert self.bf.trust > 0.85 * before
 
+  def test_lone_line_in_a_narrow_lane_stays_centered(self):
+    k = 0.002  # 0.8 m/s^2 at 20 m/s: one line has full weight
+    drive(self.bf, 5.0, k=k, width=2.5)
+    push = drive(self.bf, 5.0, k=k, width=2.5, probs=(0.05, 0.9))
+    assert self.bf.trust > 0.8
+    assert np.abs(push).max() < 0.01
+
+  def test_lone_line_does_not_use_the_last_roads_wider_lane(self):
+    k = 0.002
+    drive(self.bf, 5.0, k=k, width=3.5)
+    push = drive(self.bf, 5.0, k=k, width=2.8, probs=(0.9, 0.05))
+    assert self.bf.trust > 0.8
+    assert np.abs(push).max() < 0.05  # while the drawn width settles; 0.35 if the learned one were kept
+    assert np.abs(push[-20:]).max() < 0.005
+
+  def test_lone_line_keeps_the_learned_width_when_the_other_is_drawn_too_far_out(self):
+    k = 0.002
+    drive(self.bf, 5.0, k=k, width=3.0)
+    drive(self.bf, 3.0, k=k, width=3.0, probs=(0.9, 0.05))
+    # the left line stays at -1.5 m, the faint right one jumps from 1.5 to 2.8 m
+    push = drive(self.bf, 5.0, k=k, width=4.3, center=0.65, probs=(0.9, 0.05))
+    assert self.bf.trust > 0.8
+    assert np.abs(push).max() < 0.06  # only the faint line's own small weight; 0.4 if its width were used
+
+  def test_lone_line_does_not_use_the_last_roads_narrower_lane(self):
+    k = 0.002
+    drive(self.bf, 30.0, k=k, width=2.4)
+    push = drive(self.bf, 5.0, k=k, width=2.8, probs=(0.9, 0.05))
+    assert self.bf.trust > 0.8
+    assert np.abs(push).max() < 0.02
+
+  def test_width_in_use_is_the_one_shown(self):
+    drive(self.bf, 5.0, width=3.5)
+    drive(self.bf, 5.0, width=2.6, probs=(0.9, 0.05))
+    assert abs(self.bf.width - 2.6) < 1e-3
+    assert self.bf.lane_width.x > 3.4  # still the learned one
+
+  def test_lone_line_keeps_the_learned_width_when_the_other_is_drawn_on_top_of_it(self):  # a fork, a faded edge
+    k = 0.002
+    drive(self.bf, 5.0, k=k, width=3.5)
+    for gap in (1.5, 0.0, -1.0):  # the left line stays put, the faint right one collapses onto it or crosses
+      push = drive(self.bf, 3.0, k=k, width=gap, center=(gap - 3.5) / 2, probs=(0.9, 0.05))
+      assert abs(self.bf.width - self.bf.lane_width.x) < 0.01
+      assert abs(push[-1]) < 0.2  # only the faint line's own small weight; over 0.35 if its width were used
+
+  def test_lone_line_aim_does_not_follow_a_flickering_line(self):
+    k = 0.002
+    drive(self.bf, 5.0, k=k, width=3.5)
+    widths = []
+    for i in range(200):
+      width = 2.6 if i % 2 else 3.6
+      self.bf.update(frame(k=k, width=width, center=(width - 3.5) / 2, probs=(0.9, 0.05)), 20.0, True, k)
+      widths.append(self.bf.width)
+    assert np.abs(np.diff(widths[100:])).max() < 0.1  # 0.9 m from frame to frame unfiltered
+
+  def test_lone_line_keeps_the_learned_width_when_the_other_does_not_run_along_it(self):  # a gore, no line at all
+    for k in (0.002, -0.002):
+      self.bf = Blendful()
+      drive(self.bf, 6.0, k=k)
+      f = frame(k=k, probs=(0.9, 0.0), stds=(0.1, 0.8))
+      f['lane_lines'][0, 2, :, 0] = 0.0
+      push = np.array([self.bf.update(f, 20.0, True, k) for _ in range(100)]) * 400
+      assert abs(self.bf.width - self.bf.lane_width.x) < 0.01
+      assert np.abs(push).max() < 0.02
+
+  def test_lone_line_lets_go_of_a_narrow_width_fast(self):
+    k = 0.002
+    drive(self.bf, 5.0, k=k, width=3.5)
+    drive(self.bf, 5.0, k=k, width=2.6, center=-0.45, probs=(0.9, 0.05))
+    assert abs(self.bf.width - 2.6) < 0.01
+    drive(self.bf, 0.3, k=k, width=3.5, probs=(0.9, 0.05))
+    assert self.bf.width > 3.3
+
+  def test_yields_as_before_when_two_lines_close_in_under_a_swerve(self):  # review round 1
+    k = 0.00015
+    drive(self.bf, 10.0, k=k)
+    for x in np.r_[np.linspace(0.0, 1.0, 40), np.ones(40)]:
+      f = frame(k=k, plan=0.16 * x, center=-0.25 * x, width=3.5 - 1.1 * x, stds=(0.19, 0.08))
+      push = self.bf.update(f, 20.0, True, k) * 400
+    assert self.bf.going_around
+    assert self.bf.trust < 0.05
+    assert abs(push) < 0.02
+
+  def test_a_line_that_is_not_a_number_does_not_stay(self):
+    drive(self.bf, 5.0)
+    f = frame(probs=(0.9, 0.05))
+    f['lane_lines'][0, 2, :, 0] = np.nan
+    assert self.bf.update(f, 20.0, True, 0.0) == 0.0
+    push = drive(self.bf, 3.0, center=0.5)
+    assert np.all(np.isfinite(push)) and push[-1] > 0.0
+
+  def test_yields_when_the_hidden_line_is_drawn_toward_the_swerve(self):
+    # a cyclist hides the right edge: it is drawn 0.5 m closer while the model plans 0.5 m to the left, away from it
+    drive(self.bf, 20.0)
+    push = drive(self.bf, 5.0, width=3.0, center=-0.25, plan=-0.5, probs=(0.9, 0.05))
+    assert self.bf.going_around
+    assert self.bf.trust < 0.1
+    assert push.max() < 0.05  # never pulls back toward the cyclist
+
   def test_yields_when_the_model_goes_around(self):
     drive(self.bf, 6.0)
     push = drive(self.bf, 3.0, plan=0.8)
