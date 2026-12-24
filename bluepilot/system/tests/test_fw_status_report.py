@@ -55,6 +55,10 @@ class TestReadingCarParams(unittest.TestCase):
     self.assertEqual(report.part_number(b"\x01\x02"), "")
     self.assertEqual(report.part_number(None), "")
 
+  def test_reads_part_numbers_as_the_steering_table_does(self):
+    from opendbc.bluepilot_lateral.core import strategy
+    self.assertEqual(report._PART_NUMBER.pattern, strategy._PART_NUMBER.pattern)
+
   def test_the_steering_modules_three_numbers(self):
     self.assertEqual(report.pscm_numbers(F150_FW),
                      {"strategy": "ML3V-14D003-BD", "dataFile": "ML34-14D007-ABC", "calibration": "ML34-14D004-BF"})

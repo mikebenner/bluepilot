@@ -7,6 +7,7 @@ import numpy as np
 from openpilot.cereal import messaging
 from openpilot.bluepilot.ui.radar_tracks import MAX_AGE_NS, MAX_TRACKS, extra_tracks
 from openpilot.selfdrive.ui.bp.onroad import radar_tracks_bp as overlay
+from openpilot.selfdrive.ui.bp.onroad.rendered_world import RenderedWorld
 
 
 def scan(*positions):
@@ -65,7 +66,7 @@ class TestRadarTracks(unittest.TestCase):
 
   @patch.object(overlay.time, "monotonic", return_value=100.1)
   @patch.object(overlay.rl, "draw_ring")
-  def test_camera_widget_offset(self, ring, _clock):  # Truck: upstream's rendered-road half is not in this base
+  def test_camera_widget_offset_and_rendered_road(self, ring, _clock):
     renderer = SimpleNamespace(_rect=overlay.rl.Rectangle(20, 10, 600, 300), _camera_offset=0., _path_offset_z=1.,
                                _path=SimpleNamespace(raw_points=np.array([[0., 0., 0.], [100., 0., 0.]])),
                                _car_space_transform=np.array([[300., 500., 0.], [140., 0., 300.], [1., 0., 0.]]))
@@ -73,3 +74,8 @@ class TestRadarTracks(unittest.TestCase):
       ring.reset_mock()
       overlay.draw_tracks(renderer, self.state, local=local)
       self.assertEqual([call.args[0].x for call in ring.call_args_list[::2]], expected)
+    ring.reset_mock()
+    overlay.draw_tracks(renderer, self.state, world=RenderedWorld)
+    self.assertEqual(ring.call_count, 4)
+    self.assertLess(ring.call_args_list[0].args[0].x, 320.)
+    self.assertGreater(ring.call_args_list[2].args[0].x, 320.)

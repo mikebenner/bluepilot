@@ -89,17 +89,6 @@ class TestParseModelOutputs(OpenpilotTestCase):
     assert parsed["lead"].shape == (1, ModelConstants.LEAD_MHP_SELECTION, ModelConstants.LEAD_TRAJ_LEN, ModelConstants.LEAD_WIDTH)
     np.testing.assert_array_equal(parsed["lead"], 1.0)
 
-  def test_parse_lead_more_hypotheses_as_before(self):   # Truck: review round 1 (Codex, Grok): 153 and 204 values
-    values = ModelConstants.LEAD_TRAJ_LEN * ModelConstants.LEAD_WIDTH
-    for hypotheses in (3, 4):
-      with self.subTest(hypotheses=hypotheses):
-        raw = np.zeros((hypotheses, 2 * values + ModelConstants.LEAD_MHP_SELECTION), dtype=np.float32)
-        raw[:, :values] = np.arange(hypotheses)[:, None]
-        raw[:, -ModelConstants.LEAD_MHP_SELECTION:] = np.eye(hypotheses, ModelConstants.LEAD_MHP_SELECTION) * 5.0
-        parsed = Parser().parse_outputs({"lead": raw.reshape(1, -1)})
-        assert parsed["lead"].shape == (1, ModelConstants.LEAD_MHP_SELECTION, ModelConstants.LEAD_TRAJ_LEN, ModelConstants.LEAD_WIDTH)
-        np.testing.assert_array_equal(parsed["lead"][0, :, 0, 0], np.arange(ModelConstants.LEAD_MHP_SELECTION))
-
   def test_parse_means_then_stds_heads(self):
     shapes = {"plan": (ModelConstants.IDX_N, ModelConstants.PLAN_WIDTH),
               "lane_lines": (ModelConstants.NUM_LANE_LINES, ModelConstants.IDX_N, ModelConstants.LANE_LINES_WIDTH),

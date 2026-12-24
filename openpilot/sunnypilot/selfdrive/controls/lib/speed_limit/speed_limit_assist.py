@@ -151,7 +151,7 @@ class SpeedLimitAssist:
     if wrote:
       speed_conv = CV.MS_TO_KPH if self.is_metric else CV.MS_TO_MPH
       self.own_write_conv = round(self.written_kph * CV.KPH_TO_MS * speed_conv)
-    elif self.v_cruise_cluster_changed and not self.shows_own_write or self.state not in ACTIVE_STATES:
+    elif (self.v_cruise_cluster_changed and not self.shows_own_write) or self.state not in ACTIVE_STATES:
       self.own_write_conv = None
   # End BluePilot
 

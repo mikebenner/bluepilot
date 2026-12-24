@@ -9,7 +9,7 @@ from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
 from openpilot.sunnypilot.selfdrive.controls.tests.test_lateral_params import _Written
-from opendbc.bluepilot_lateral.core.values_ext import BP_LATERAL_PARAMS
+from opendbc.bluepilot_lateral.classic.values import BP_LATERAL_PARAMS
 
 LANEFULL = ("enable_lane_full_mode_curv", "enable_lane_full_mode_ang")
 TINYGRAD = custom.ModelManagerSP.Runner.tinygrad
@@ -28,7 +28,7 @@ def _published(ext) -> dict[str, bytes]:
 
 
 class TestLanefullOffWhileBlendfulRuns(OpenpilotTestCase):
-  """BluePilot (ford-op/bp-sunnypilot#45): while Blendful runs (its toggle on and a tinygrad model active), both
+  """BluePilot (BluePilotDev/bp-sunnypilot#45): while Blendful runs (its toggle on and a tinygrad model active), both
   Lanefull settings reach the car code as off, whatever is saved. Nothing saved is written."""
 
   def setup_method(self):

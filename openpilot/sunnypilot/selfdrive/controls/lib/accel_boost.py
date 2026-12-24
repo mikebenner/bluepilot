@@ -49,7 +49,8 @@ def get_boost_max(personality=log.LongitudinalPersonality.standard):
     return ACCEL_BOOST_MAX[2]
   elif personality == log.LongitudinalPersonality.standard:
     return ACCEL_BOOST_MAX[1]
-  elif personality == log.LongitudinalPersonality.aggressive:
+  # YOLO and Texas, BluePilot's closer gaps, take aggressive's, as openpilot's own boost does (accel_boost.py there)
+  elif personality in (log.LongitudinalPersonality.aggressive, log.LongitudinalPersonality.yolo, log.LongitudinalPersonality.texas):
     return ACCEL_BOOST_MAX[0]
   else:
     raise NotImplementedError("Longitudinal personality not supported")

@@ -4,16 +4,23 @@ Copyright (c) 2021-, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+from itertools import pairwise
 from types import SimpleNamespace
 
+from opendbc.car.ford.interface import CarInterface
+from opendbc.car.ford.values import CAR
+from openpilot.bluepilot.selfdrive.controls.personality_bp import GAP_ORDER, next_closer
+from openpilot.cereal import log
 from openpilot.common.parameterized import parameterized
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
+from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
+from openpilot.selfdrive.test.longitudinal_maneuvers.maneuver import Maneuver
 
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
 from openpilot.sunnypilot.selfdrive.controls.lib.accel_boost import AccelBoostSP, ACCEL_BOOST_BUILD, ACCEL_BOOST_MAX, MODEL_SLOWS, \
-  MODEL_SLOWS_CLEAR, MODEL_BEND, MODEL_BEND_CLEAR, MODEL_BEND_HOLD, get_bend_lat_accel
+  MODEL_SLOWS_CLEAR, MODEL_BEND, MODEL_BEND_CLEAR, MODEL_BEND_HOLD, get_bend_lat_accel, get_boost_max
 
 ACCEL_BOOST_BUILD_STEP = ACCEL_BOOST_BUILD * DT_MDL
 
@@ -40,9 +47,40 @@ def settle(sm, frames=100, request=0.0):
 
 
 class TestAccelBoostSP(OpenpilotTestCase):
-  @parameterized.expand([(0,), (1,), (2,)])
-  def test_personality_max(self, personality):
-    assert abs(settle(make_sm(personality=personality)) - ACCEL_BOOST_MAX[personality]) < 1e-6
+  @parameterized.expand([(0, 0), (1, 1), (2, 2), (3, 0), (4, 0)])
+  def test_personality_max(self, personality, like):
+    assert abs(settle(make_sm(personality=personality)) - ACCEL_BOOST_MAX[like]) < 1e-6
+
+  def test_every_personality_has_a_maximum(self):
+    """The distance button steps through all of them; one without a maximum stops plannerd."""
+    for value in log.LongitudinalPersonality.schema.enumerants.values():
+      assert get_boost_max(value) in ACCEL_BOOST_MAX
+
+  def test_the_distance_button_never_stops_the_planner(self):
+    """The real planner on an Expedition with the boost on, one press after another from Aggressive until all were chosen."""
+    Params().put_bool("AccelBoostSP", True, block=True)
+    CP = CarInterface.get_params(CAR.FORD_EXPEDITION_MK4, {bus: {} for bus in range(8)}, [], True, False, False)
+    CP_SP = CarInterface.get_non_essential_params_sp(CP, CAR.FORD_EXPEDITION_MK4)
+    assert CP.openpilotLongitudinalControl
+    planner = LongitudinalPlanner(CP, CP_SP, init_v=25.0)
+    drive = Maneuver("cruising", duration=1.0, initial_speed=25.0, cruise_values=[30.0, 30.0])
+    drive.track = SimpleNamespace(update=lambda *a: None, get_RadarState=lambda prob: {})
+    personality, seen = int(log.LongitudinalPersonality.aggressive), []
+    for _ in GAP_ORDER:
+      for _ in range(20):
+        sm = drive._make_messages(0)
+        sm['selfdriveState'] = log.SelfdriveState(personality=personality, enabled=True)
+        model = sm['modelV2']
+        model.meta.disengagePredictions.brakePressProbs = [0.05] * 6
+        model.meta.disengagePredictions.gasPressProbs = [0.3] * 6
+        model.orientationRate.t = model.velocity.t = [10.0 * (i / 32) ** 2 for i in range(33)]
+        model.orientationRate.z = [0.0001] * 33
+        model.velocity.x = [25.0] * 33
+        planner.update(sm)
+      assert isinstance(planner.accel_boost, AccelBoostSP)
+      seen.append(personality)
+      personality = next_closer(personality)
+    assert sorted(seen) == sorted(GAP_ORDER)
 
   def test_brake_gate_closes(self):
     assert settle(make_sm(brake_prob=0.5)) == 0.0
@@ -125,8 +163,8 @@ class TestAccelBoostSP(OpenpilotTestCase):
     outs = [boost.update(sm, -0.1, 0.0) for _ in range(40)]
     # the smoothed request takes 8 frames to pass the threshold, then the boost goes at its release rate
     assert all(abs(outs[k] - (-0.1 + ACCEL_BOOST_MAX[0])) < 1e-6 for k in range(7))
-    assert all(b - a <= 1e-9 for a, b in zip(outs, outs[1:], strict=False))
-    assert all(a - b <= 1.0 * DT_MDL + 1e-9 for a, b in zip(outs, outs[1:], strict=False))
+    assert all(b - a <= 1e-9 for a, b in pairwise(outs))
+    assert all(a - b <= 1.0 * DT_MDL + 1e-9 for a, b in pairwise(outs))
     assert outs[-1] == -0.1 and boost.boost == 0.0
 
   def test_a_one_frame_blip_does_not_drop_the_boost(self):
@@ -194,7 +232,7 @@ class TestAccelBoostSP(OpenpilotTestCase):
     assert boost.boost == 0.0
     outs = [boost.update(sm, 0.0, 0.0) for _ in range(150)]
     assert outs[0] == 0.0   # the smoothed request is still below the threshold
-    assert all(0.0 <= b - a <= ACCEL_BOOST_BUILD_STEP + 1e-9 for a, b in zip(outs, outs[1:], strict=False))
+    assert all(0.0 <= b - a <= ACCEL_BOOST_BUILD_STEP + 1e-9 for a, b in pairwise(outs))
     assert abs(outs[-1] - ACCEL_BOOST_MAX[0]) < 1e-6
 
   def test_reset_restarts_the_smoothing(self):
@@ -250,7 +288,7 @@ class TestAccelBoostSP(OpenpilotTestCase):
     for _ in range(100):
       boost.update(make_sm(), 0.0, 0.0)
     outs = [boost.update(make_sm(lat_ahead=1.0), 0.1, 0.0) for _ in range(10)]
-    assert all(a - b <= 1.0 * DT_MDL + 1e-9 for a, b in zip(outs, outs[1:], strict=False))
+    assert all(a - b <= 1.0 * DT_MDL + 1e-9 for a, b in pairwise(outs))
     assert abs(outs[-1] - 0.1) < 1e-9
 
   def test_a_predicted_gas_press_does_not_reopen_in_a_bend(self):
