@@ -1,5 +1,5 @@
-"""BluePilot MICI: Vehicle settings panel — cluster UI, lane changes on the cluster, car GPS, 12V battery limit,
-Report Firmware Status (Fords only)."""
+"""BluePilot MICI: Vehicle settings panel — cluster UI, lane changes on the cluster, Ford Radar Leads, car GPS,
+12V battery limit, Report Firmware Status (Fords only)."""
 
 import threading
 from collections.abc import Callable
@@ -40,6 +40,11 @@ class VehicleLayoutMici(NavScroller):
     # FORD_PINION_GEOMETRY_INDEX).
     self.steer_angle_curvature = BigParamControlBP("Use Pinion Yaw Sensor", "FordPrefSteerAngleCurvature")
     self.steer_angle_curvature.set_enabled(self._pinion_yaw_sensor_supported)
+    # Ford Radar Leads: the CAN FD front radar's own leads (opendbc radar_canfd.py). Read at car start: changed offroad
+    # only; grayed with a note on a car that can't use it
+    self.canfd_radar_leads = BigParamControlBP("Ford Radar Leads", "FordPrefCanFdRadarLeads")
+    self._radar_supported = True
+    self.canfd_radar_leads.set_enabled(lambda: self._radar_supported and ui_state.is_offroad())
     # Read every few seconds by ubloxd/qcomgpsd, so it applies without a restart
     self.car_gps = BigParamControlBP("Use Car GPS", "BPCarGps")
     self.car_gps.set_enabled(lambda: car_gps_supported(ui_state.CP))
@@ -60,6 +65,7 @@ class VehicleLayoutMici(NavScroller):
       self.show_hands_free_ui,
       self.lane_change_cluster,
       self.steer_angle_curvature,
+      self.canfd_radar_leads,
       self.car_gps,
       self.vbatt_pause_charging,
       self.fw_report_btn,
@@ -69,6 +75,7 @@ class VehicleLayoutMici(NavScroller):
       ("send_hands_free_cluster_msg", self.show_hands_free_ui),
       ("BPLaneChangeCluster", self.lane_change_cluster),
       ("FordPrefSteerAngleCurvature", self.steer_angle_curvature),
+      ("FordPrefCanFdRadarLeads", self.canfd_radar_leads),
       ("BPCarGps", self.car_gps),
     )
 
@@ -77,6 +84,19 @@ class VehicleLayoutMici(NavScroller):
   @staticmethod
   def _pinion_yaw_sensor_supported() -> bool:
     return ui_state.CP is None or ui_state.CP.carFingerprint != "FORD_EDGE_MK2"
+
+  @staticmethod
+  def _canfd_radar_supported() -> bool:
+    """Ford Radar Leads can read the front radar: a CAN FD Ford (the car code also checks for the radar on bus 1 at car
+    start). Truck: upstream has this in lib/vehicle_support.py, which this base doesn't have."""
+    CP = ui_state.CP
+    if CP is None:
+      return True
+    try:
+      from opendbc.car.ford.values import FordFlags
+    except ImportError:
+      return True
+    return str(CP.brand) == "ford" and bool(CP.flags & FordFlags.CANFD)
 
   @staticmethod
   def _is_ford() -> bool:
@@ -92,6 +112,11 @@ class VehicleLayoutMici(NavScroller):
     ui_state.update_params()
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
+    self._radar_supported = self._canfd_radar_supported()
+    if not self._radar_supported:
+      self.canfd_radar_leads.set_value(tr("not supported on this vehicle"))
+    else:
+      self.canfd_radar_leads.set_value("" if ui_state.is_offroad() else "Offroad only")
 
   def _report_fw_status(self):
     """Confirm, then send on a thread; _update_state opens the outcome's dialog."""

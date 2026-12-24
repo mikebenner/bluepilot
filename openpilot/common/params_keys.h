@@ -313,6 +313,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // (test_lateral_params.py checks them)
     {"FordPrefLateralControl", {PERSISTENT | BACKUP, INT, "0"}},
     {"FordPrefSteerAngleCurvature", {PERSISTENT | BACKUP, BOOL, "0"}},
+    // Ford Radar Leads: the CAN FD front radar's own detections as radar tracks in place of the camera's 0x3D7 object,
+    // read at car start (opendbc sunnypilot/car/ford/bluepilot/radar_canfd.py)
+    {"FordPrefCanFdRadarLeads", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"disable_BP_lat_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
     // curvature-primary mode
     {"enable_human_turn_detection_curv", {PERSISTENT | BACKUP, BOOL, "1"}},
@@ -360,6 +363,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"disable_ford_radar_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"vbatt_pause_charging", {PERSISTENT | BACKUP, FLOAT, "11.8"}},
     {"show_lead_speed", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"BPShowRadarTracks", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"FordPrefShowRadarLeadOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"FordPrefRadarOverlaySize", {PERSISTENT | BACKUP, INT, "1"}},
     {"FordPrefHybridBatteryStatus", {PERSISTENT | BACKUP, BOOL, "0"}},

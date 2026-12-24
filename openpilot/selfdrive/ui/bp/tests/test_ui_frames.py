@@ -74,7 +74,8 @@ class TestUiFrames(unittest.TestCase):
 
   def test_mici_settings(self):
     # Firmware Status adds the button press and the confirmation dialog to the settings walk.
-    self._check("mici", "settings/", 98 + 2)
+    # Ford Radar Leads and Show Radar Tracks each add a press.
+    self._check("mici", "settings/", 98 + 2 + 2)
 
   def test_mici_home_pages(self):
     # the page order, the Driving Models page in each state, the page gone while in view, its tap

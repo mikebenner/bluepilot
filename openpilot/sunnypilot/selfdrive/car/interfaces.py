@@ -112,6 +112,7 @@ def initialize_params(params) -> list[dict[str, Any]]:
     "disable_BP_lat_UI",  # BluePilot: init_ford_safety_param_sp sets the BP_LATERAL safety-param bit unless this is set
     "send_hands_free_cluster_msg",  # BluePilot: with BPLaneChangeCluster, apply_lane_change_safety_param sets the lane-change display bit
     "BPLaneChangeCluster",
+    "FordPrefCanFdRadarLeads",  # BluePilot: init_canfd_radar reads the CAN FD front radar in place of 0x3D7
   ])
 
   # hyundai

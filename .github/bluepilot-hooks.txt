@@ -33,14 +33,14 @@ openpilot/selfdrive/ui/sunnypilot/layouts/settings/vehicle/__init__.py          
 openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py                             # BluePilot settings button; Models panel shared with the Driving Models page (comma four)
 openpilot/selfdrive/ui/sunnypilot/model_info.py                                        # JetLink's default big model in the pickers
 openpilot/selfdrive/ui/sunnypilot/ui_state.py                                          # subscribes to controllerStateBP
-openpilot/selfdrive/ui/ui_state.py                                                     # subscribes to carStateBP; a JetLink host on the port is not a chestnut nor an unknown USB device
+openpilot/selfdrive/ui/ui_state.py                                                     # subscribes to carStateBP and radarTracks; a JetLink host on the port is not a chestnut nor an unknown USB device
 openpilot/selfdrive/ui/widgets/pairing_dialog.py                                       # pairing on the selected connect backend
 openpilot/sunnypilot/mads/state.py                                                     # MADS pauses, not refuses, in JetLink's second after a model swap
 openpilot/sunnypilot/mapd/mapd_installer.py                                            # crash reporting
 openpilot/sunnypilot/modeld_v2/modeld.py                                               # crash reporting; JetLink: the big model on a USB host
 openpilot/sunnypilot/models/manager.py                                                 # JetLink's big-model list
 openpilot/sunnypilot/selfdrive/car/intelligent_cruise_button_management/controller.py  # ICBM target cap at the cluster set speed
-openpilot/sunnypilot/selfdrive/car/interfaces.py                                       # BluePilot startup settings for car init: disable_BP_lat_UI, send_hands_free_cluster_msg, BPLaneChangeCluster
+openpilot/sunnypilot/selfdrive/car/interfaces.py                                       # BluePilot startup settings for car init: disable_BP_lat_UI, send_hands_free_cluster_msg, BPLaneChangeCluster, FordPrefCanFdRadarLeads
 openpilot/sunnypilot/selfdrive/controls/controlsd_ext.py                               # publishes the BPx settings to the car code
 openpilot/sunnypilot/selfdrive/controls/lib/blinker_pause_lateral.py                   # enable param can be chosen
 openpilot/sunnypilot/selfdrive/selfdrived/events.py                                    # Speed Limit Assist prompt direction on the comma four: sunnypilot#1961 ahead of upstream (#272)
