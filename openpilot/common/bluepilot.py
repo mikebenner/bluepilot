@@ -5,6 +5,11 @@ from functools import cache
 
 NAME = "BluePilot"  # shown where sunnypilot shows its name (screensaver, #255)
 
+# expedition-sp: BluePilot's crash reporting sends reports to glitchtip.bluepilot.dev tagged with the device ID, the
+# GitHub username, the build and the car (and the VIN when fingerprinting fails). BluePilot's default is on. It is
+# off on this branch until the owner decides; True restores BluePilot's behaviour.
+CRASH_REPORTING = False
+
 
 @cache
 def is_bluepilot() -> bool:
@@ -32,7 +37,7 @@ class CrashReporting:
 
   def _load(self):
     if self._module is None and not self._off:
-      self._off = not is_bluepilot()
+      self._off = not (is_bluepilot() and CRASH_REPORTING)
       if not self._off:
         try:
           self._module = importlib.import_module("openpilot.bluepilot.system.sentry")

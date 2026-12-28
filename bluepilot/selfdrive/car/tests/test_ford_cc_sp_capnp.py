@@ -113,6 +113,8 @@ class _Drive:
                                                    "VehRollYaw_No_Cnt": self.counter % 256}),
       self.packer.make_can_msg("Lane_Assist_Data3_FD1", 0, {"LatCtlSte_D_Stat": 2, "LatCtlCpblty_D_Stat": 1}),
       self.packer.make_can_msg("BrakeSnData_3", 0, {"VehYawComp_W_Actl": math.degrees(-0.04)}),
+      # cruise engaged, no pedal: ICBM's presses go out only then (opendbc icbm.py press_allowed)
+      self.packer.make_can_msg("EngBrakeData", 0, {"BpedDrvAppl_D_Actl": 1, "CcStat_D_Actl": 5}),
     ]
     self.counter += 1
     self.CI.update([(t, [CanData(a, d, b) for a, d, b in msgs])])

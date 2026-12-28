@@ -8,6 +8,19 @@ from unittest import mock
 from opendbc.car import structs
 from openpilot.bluepilot.system import sentry
 from openpilot.common.bluepilot import CrashReporting
+from openpilot.common import bluepilot as _bluepilot_switch
+
+
+# expedition-sp: these tests describe BluePilot's reporting as it is when switched on. This branch ships with it off
+# (openpilot.common.bluepilot.CRASH_REPORTING); test_crash_reporting_switch.py covers that default.
+def setUpModule():
+  global _crash_reporting_on
+  _crash_reporting_on = mock.patch.object(_bluepilot_switch, "CRASH_REPORTING", True)
+  _crash_reporting_on.start()
+
+
+def tearDownModule():
+  _crash_reporting_on.stop()
 
 
 def log_event(message: str, daemon: str = "card") -> dict:

@@ -17,7 +17,9 @@ from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import PCM_LONG_REQUIRED_MAX_SET_SPEED, CONFIRM_SPEED_THRESHOLD
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode
+from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management.helpers import get_minimum_set_speed  # BluePilot
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.helpers import compare_cluster_target, set_speed_limit_assist_availability
+from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management.helpers import icbm_with_op_long
 
 ButtonType = car.CarState.ButtonEvent.Type
 EventNameSP = custom.OnroadEventSP.EventName
@@ -65,6 +67,10 @@ class SpeedLimitAssist:
     self.enabled = self.params.get("SpeedLimitMode", return_default=True) == Mode.assist
     self.long_enabled = False
     self.long_enabled_prev = False
+    self.own_write_conv = None   # BluePilot: see shows_own_write
+    self.v_cruise_unset = False  # BluePilot: openpilot's target is unset; set by the planner before update(), which sees
+    self.v_cruise_unset_prev = False  # the set speed before clipping it (a real 145 km/h reads the same after the clip)
+    self.engaged_unset = False   # BluePilot: this engagement began with it unset; see the guard in the state machine
     self.is_enabled = False
     self.is_active = False
     self.output_v_target = V_CRUISE_UNSET
@@ -87,7 +93,12 @@ class SpeedLimitAssist:
     self._distance = 0.
     self.state = SpeedLimitAssistState.disabled
     self._state_prev = SpeedLimitAssistState.disabled
-    self.pcm_op_long = CP.openpilotLongitudinalControl and CP.pcmCruise
+    # BluePilot: with ICBM managing the PCM set speed under openpilot longitudinal (pcmCruiseSpeed
+    # False), openpilot owns the set speed, so the limit is the target itself, not a 70/80 ceiling.
+    self.pcm_op_long = CP.openpilotLongitudinalControl and CP.pcmCruise and CP_SP.pcmCruiseSpeed
+    # BluePilot: in that mode the limit is applied without a +/- press to confirm it, at any speed,
+    # like Ford's own intelligent ACC. A manual set speed change still holds until the next new limit.
+    self.auto_confirm = icbm_with_op_long(CP) and CP.openpilotLongitudinalControl and CP.pcmCruise and not CP_SP.pcmCruiseSpeed
 
     self._plus_hold = 0.
     self._minus_hold = 0.
@@ -107,6 +118,42 @@ class SpeedLimitAssist:
   @property
   def speed_limit_changed(self) -> bool:
     return self._has_speed_limit and bool(self._speed_limit != self.speed_limit_prev)
+
+  # BluePilot
+  @property
+  def shows_own_write(self) -> bool:
+    """Auto-confirm: the set speed now reads exactly the limit this state machine had the cruise helper write (it
+    writes on entering an active state and on a new limit while active), so the change is that write showing up."""
+    return self.auto_confirm and self.own_write_conv is not None and self.v_cruise_cluster_conv == self.own_write_conv
+
+  @property
+  def new_lower_limit(self) -> bool:
+    """Auto-confirm: the final limit changed on this sample (what makes the cruise helper write it) to a value under
+    the set speed now showing, with a limit currently posted."""
+    return (self.auto_confirm and self._has_speed_limit and self._speed_limit > 0 and
+            self.speed_limit_final_last_conv != self.prev_speed_limit_final_last_conv and
+            0 < self.speed_limit_final_last_conv < self.v_cruise_cluster_conv)
+
+  @property
+  def written_kph(self) -> float:
+    """The limit as the cruise helper stores it: tenths of a km/h, between openpilot's minimum set speed and 145."""
+    minimum = get_minimum_set_speed(self.is_metric) * (1. if self.is_metric else CV.MPH_TO_KPH)
+    return min(max(round(self._speed_limit_final_last * CV.MS_TO_KPH, 1), minimum), 145.)
+
+  def expect_own_write(self) -> None:
+    """After the state machine: the value the cruise helper writes this time, as this state machine will read it back
+    (the helper stores the limit in tenths of a km/h, between openpilot's minimum set speed and 145 km/h); cleared by
+    anything else showing up."""
+    if not self.auto_confirm:
+      return
+    wrote = self.state in ACTIVE_STATES and (self._state_prev not in ACTIVE_STATES or
+                                             self.speed_limit_final_last_conv != self.prev_speed_limit_final_last_conv)
+    if wrote:
+      speed_conv = CV.MS_TO_KPH if self.is_metric else CV.MS_TO_MPH
+      self.own_write_conv = round(self.written_kph * CV.KPH_TO_MS * speed_conv)
+    elif (self.v_cruise_cluster_changed and not self.shows_own_write) or self.state not in ACTIVE_STATES:
+      self.own_write_conv = None
+  # End BluePilot
 
   @property
   def v_cruise_cluster_changed(self) -> bool:
@@ -131,6 +178,13 @@ class SpeedLimitAssist:
       if self.pcm_op_long and self.is_enabled:
         return self._speed_limit_final_last
       if not self.pcm_op_long and self.is_active:
+        # BluePilot: with auto-confirm, the limit as the cruise helper stores it (tenths of a km/h). This state now
+        # stays active through its own write, and the raw limit beside the stored one could round to different whole
+        # mph for ICBM (65 mph plus 10%: 71.49999 against 71.52), a mph under the set speed shown. A limit under
+        # openpilot's minimum set speed is stored as that minimum; the planner goes on following the limit itself.
+        stored = round(self._speed_limit_final_last * CV.MS_TO_KPH, 1)
+        if self.auto_confirm and stored == self.written_kph:
+          return stored * CV.KPH_TO_MS
         return self._speed_limit_final_last
 
     # Fallback
@@ -316,10 +370,14 @@ class SpeedLimitAssist:
       else:
         # ACTIVE
         if self.state == SpeedLimitAssistState.active:
-          if self.v_cruise_cluster_changed:
+          # BluePilot: with auto-confirm, the set speed showing this state's own last write is not a manual change
+          # (see own_write_conv); read as one, a new limit arriving on that sample was marked as seen and lost. And a
+          # new limit under the set speed a driver's change now shows still applies (the helper writes it); a higher
+          # one does not override the driver's change.
+          if self.v_cruise_cluster_changed and not self.shows_own_write and not self.new_lower_limit:
             self.state = SpeedLimitAssistState.inactive
 
-          elif self.speed_limit_changed and self.apply_confirm_speed_threshold:
+          elif self.speed_limit_changed and self.apply_confirm_speed_threshold and not self.auto_confirm:
             self.state = SpeedLimitAssistState.preActive
             self.pre_active_timer = int(PRE_ACTIVE_GUARD_PERIOD[self.pcm_op_long] / DT_MDL)
 
@@ -333,21 +391,40 @@ class SpeedLimitAssist:
 
         # INACTIVE
         elif self.state == SpeedLimitAssistState.inactive:
-          if self.speed_limit_changed:
+          # BluePilot: with auto-confirm a limit newly posted takes over from the driver's set speed, and a limit
+          # that went away is not one: the posted limit dropping to 0 (the last one is kept) read as a change, and
+          # the kept limit was written back over a set speed the driver had chosen, with nothing read. Nothing here
+          # asks what the set speed did on that sample: each rule tried for a press landing on it misread something
+          # else that moves the set speed. Truck: reviews 14 to 16.
+          if self.speed_limit_changed and self.auto_confirm and self._speed_limit > 0:
+            self.state = SpeedLimitAssistState.active
+          elif self.speed_limit_changed and not self.auto_confirm:
             self.state = SpeedLimitAssistState.preActive
             self.pre_active_timer = int(PRE_ACTIVE_GUARD_PERIOD[self.pcm_op_long] / DT_MDL)
-          elif self._update_non_pcm_long_confirmed_state():
+          # BluePilot: with auto-confirm a set speed that matches the limit confirms nothing: the limit is the driver's
+          # own set speed then, and only a limit newly posted (or an engage) brings Speed Limit Assist back. Matching
+          # needs the set speed the cruise helper's write will show, which rounds differently from the limit here
+          # (a 75 mph sign plus 10%, an 85 km/h sign plus 7% shown in mph, 38.5 km/h): a tap onto the near value read
+          # as confirming it and the limit was written back over every tap. Truck: reviews 16 and 17.
+          elif not self.auto_confirm and self._update_non_pcm_long_confirmed_state():
             self.state = SpeedLimitAssistState.active
 
     # DISABLED
     elif self.state == SpeedLimitAssistState.disabled:
       if self.long_enabled and self.enabled:
         # start or reset preActive timer if initially enabled or manual set speed change detected
-        if not self.long_enabled_prev or self.v_cruise_cluster_changed:
+        # BluePilot: an engage that begins with openpilot's target unset (the PCM's set speed showing a few frames
+        # late) has the cruise helper take the PCM's set speed as the target. On the base the target stayed unset
+        # there, read the same on every sample, and never restarted this guard: the limit was written half a second
+        # after the engage. With auto-confirm that timing is kept for such an engage (engaged_unset), since the target
+        # taking a value, and the presses then counted from it, would otherwise move the write behind them.
+        if not self.long_enabled_prev:
+          self.engaged_unset = self.auto_confirm and (self.v_cruise_unset or self.v_cruise_unset_prev)
+        if not self.long_enabled_prev or (self.v_cruise_cluster_changed and not self.engaged_unset):
           self.long_engaged_timer = int(DISABLED_GUARD_PERIOD / DT_MDL)
 
         elif self.long_engaged_timer <= 0:
-          if self._update_non_pcm_long_confirmed_state():
+          if self._update_non_pcm_long_confirmed_state() or (self.auto_confirm and self._has_speed_limit):
             self.state = SpeedLimitAssistState.active
           elif self._has_speed_limit:
             self.state = SpeedLimitAssistState.preActive
@@ -400,6 +477,8 @@ class SpeedLimitAssist:
       self.is_enabled, self.is_active = self.update_state_machine_non_pcm_long()
 
     self.update_events(events_sp)
+    self.expect_own_write()  # BluePilot
+    self.v_cruise_unset_prev = self.v_cruise_unset  # BluePilot
 
     # Update change tracking variables
     self.speed_limit_prev = self._speed_limit

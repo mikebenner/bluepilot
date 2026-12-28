@@ -149,6 +149,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"Version", {PERSISTENT, STRING}},
 
     // --- sunnypilot params --- //
+    {"AccelBoostSP", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"ApiCache_DriveStats", {PERSISTENT, JSON}},
     {"AutoLaneChangeBsmDelay", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"AutoLaneChangeTimer", {PERSISTENT | BACKUP, INT, "0"}},
@@ -306,12 +307,14 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"TorqueParamsOverrideFriction", {PERSISTENT | BACKUP, FLOAT, "0.1"}},
     {"TorqueParamsOverrideLatAccelFactor", {PERSISTENT | BACKUP, FLOAT, "2.5"}},
 
+    // BluePilot Ford car code (BluePilotDev/opendbc bp-full)
+
     // BluePilot Ford lateral control: the lines `python -m opendbc.bluepilot_lateral.params.manifest` prints
     // (test_lateral_params.py checks them)
     {"FordPrefLateralControl", {PERSISTENT | BACKUP, INT, "0"}},
     {"FordPrefSteerAngleCurvature", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"disable_BP_lat_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
-    // BluePilot: firmware control (the steering module's own numbers, where its software has a row), off by default
+    // BluePilot: firmware control (the steering module's own numbers, where its software has a row), on by default
     {"FordPrefFirmwareLateral", {PERSISTENT | BACKUP, BOOL, "1"}},
     // curvature-primary mode
     {"enable_human_turn_detection_curv", {PERSISTENT | BACKUP, BOOL, "1"}},
@@ -332,6 +335,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"enable_lane_full_mode_ang", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"custom_path_offset_ang", {PERSISTENT | BACKUP, FLOAT, "0.0"}},
     {"lane_centering_strength_ang", {PERSISTENT | BACKUP, FLOAT, "0.25"}},
+    {"FordPlanBlendHighSpeed_ang", {PERSISTENT | BACKUP, FLOAT, "0.5"}},
 
     // BluePilot Ford lateral: firmware control steered this car at its last start (ford_lateral_support.py): the settings pages and
     // sunnylink grey the lateral tuning out with it. Not backed up: it describes one car
@@ -362,6 +366,10 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ShowBlindspotOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"send_hands_free_cluster_msg", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPLaneChangeCluster", {PERSISTENT | BACKUP, BOOL, "1"}},
+    // the steering wheel shakes for openpilot's alerts (opendbc sunnypilot/car/ford/bluepilot/wheel_alert_ext.py)
+    {"send_wheel_vibration_alerts", {PERSISTENT | BACKUP, BOOL, "0"}},
+    // the dash's hands-on-wheel chime for openpilot's critical alerts (opendbc sunnypilot/car/ford/bluepilot/hud_ext.py)
+    {"send_cluster_alert_chime", {PERSISTENT | BACKUP, BOOL, "0"}},
     // Ford Radar Leads: the CAN FD front radar's own detections as radar tracks in place of the camera's 0x3D7 object,
     // read at car start (opendbc sunnypilot/car/ford/bluepilot/radar_canfd.py)
     {"FordPrefCanFdRadarLeads", {PERSISTENT | BACKUP, BOOL, "0"}},

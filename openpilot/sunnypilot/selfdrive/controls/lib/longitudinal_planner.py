@@ -4,13 +4,17 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import math
 
 from openpilot.cereal import messaging, custom
 from opendbc.car import structs
 from openpilot.common.constants import CV
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
+from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
+from openpilot.sunnypilot.selfdrive.controls.lib.accel_boost import AccelBoostSP
 from openpilot.sunnypilot.selfdrive.controls.lib.e2e_alerts_helper import E2EAlertsHelper
+from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control import MIN_V
 from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.smart_cruise_control import SmartCruiseControl
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver
@@ -19,6 +23,10 @@ from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.sunnypilot.models.helpers import get_active_bundle
 
 LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
+
+# Truck: the firmest cruise floor Smart Cruise Control vision may set; its ENTERING table goes to -1.0 today. -1.2 is the
+# cruise limit SCC-V was tuned against (the MPC's CRUISE_MIN_ACCEL, then A_CRUISE_MIN until openpilot #39060 made it -0.5)
+A_SCC_VISION_MIN = -1.2
 
 
 class NoCurveSpeed:
@@ -41,6 +49,7 @@ class LongitudinalPlannerSP:
     self.generation = int(model_bundle.generation) if (model_bundle := get_active_bundle()) else None
     self.source = LongitudinalPlanSource.cruise
     self.e2e_alerts_helper = E2EAlertsHelper()
+    self.accel_boost_sp = AccelBoostSP()
     self.openpilot_longitudinal = CP.openpilotLongitudinalControl
 
     self.output_v_target = 0.
@@ -72,6 +81,7 @@ class LongitudinalPlannerSP:
 
     # Speed Limit Assist
     has_speed_limit = self.resolver.speed_limit_valid or self.resolver.speed_limit_last_valid
+    self.sla.v_cruise_unset = CS.vCruiseCluster > V_CRUISE_MAX  # BluePilot: before the clip above; see SpeedLimitAssist.engaged_unset
     self.sla.update(long_enabled, long_override, v_ego, a_ego, v_cruise_cluster, self.resolver.speed_limit,
                     self.resolver.speed_limit_final_last, has_speed_limit, self.resolver.distance, self.events_sp)
 
@@ -86,6 +96,20 @@ class LongitudinalPlannerSP:
     self.output_v_target, self.output_a_target = targets[self.source]
     return self.output_v_target, self.output_a_target
 
+  def get_cruise_accel_min(self, v_ego: float) -> float:
+    """The lowest accel the cruise law may ask for while Smart Cruise Control vision slows for a bend: vision's own
+    aTarget ("min decel value allowed on ENTERING state"), and no firmer than vision's own speed target would have the
+    law ask. Whichever target was picked: a set speed or a limit below vision's must not brake less than vision alone.
+    No limit of its own while vision is not slowing, under MIN_V (where Smart Cruise Control is not to operate: vision
+    checks it only on entering), or on the car's own cruise, which never sees this accel (it would only lower the speed
+    vision plans from, and so ICBM's target)."""
+    vision = self.scc.vision
+    if vision.is_active and self.openpilot_longitudinal and v_ego > MIN_V:
+      a_min = max(float(vision.output_a_target), float(vision.output_v_target) - v_ego, A_SCC_VISION_MIN)
+      if math.isfinite(vision.output_a_target) and math.isfinite(vision.output_v_target):
+        return a_min
+    return math.inf
+
   def _update_curve_speed(self) -> None:
     # with Smart Cruise Control vision on, curve slowdown is its job, not upstream's e2e curve offset
     scc_curves = self.scc.vision.enabled and self.openpilot_longitudinal
@@ -93,6 +117,8 @@ class LongitudinalPlannerSP:
       self.curve_speed = NoCurveSpeed() if scc_curves else CurveSpeed(self.dt)
 
   def update(self, sm: messaging.SubMaster) -> None:
+    if self.accel_boost_sp.update_params():
+      self.accel_boost = self.accel_boost_sp if self.accel_boost_sp.enabled and self.openpilot_longitudinal else AccelBoost()
     self._update_curve_speed()
 
     self.events_sp.clear()

@@ -181,6 +181,19 @@ sections:
     - type: param
       key: enable_lane_positioning_ang
       equals: true
+  - key: FordPlanBlendHighSpeed_ang
+    widget: option
+    title: '[Lateral Tuning] High Speed Plan Blend (Angle)'
+    description: Angle mode steers on a mix of the driving model's steering request and its predicted path; this is the predicted path's share from 55 mph. Lower follows the model's request more closely and sooner. If the car weaves slowly side to side on the highway, reduce. If the wheel gets busy, raise. Default 0.5 (unchanged).
+    min: 0.0
+    max: 0.5
+    step: 0.05
+    visibility:
+    - type: param
+      key: FordPrefLateralControl
+      equals: 1
+    enablement:
+    - $ref: '#/macros/bp_lateral_tuning'
   # Curvature-mode tuning (shown when Primary Control Variable = Curvature)
   - key: enable_human_turn_detection_curv
     widget: toggle
@@ -406,6 +419,21 @@ sections:
     widget: toggle
     title: '[Vehicle] Match Dash Brightness'
     description: At night the screen follows the dash lights and the dimmer wheel. By day it uses its own light sensor.
+  # BluePilot: opendbc sunnypilot/car/ford/bluepilot/wheel_alert_ext.py
+  - key: send_wheel_vibration_alerts
+    widget: toggle
+    title: '[Vehicle] Shake Wheel for Alerts'
+    description: Shake the steering wheel for BluePilot's main warnings while it steers, such as a turn it can't make or
+      your eyes off the road, harder when a warning sound comes with it. On Fords that lose Ford's own lane warning, also
+      for drifting out of the lane while BluePilot isn't steering, if Lane Departure Warnings are on. Not on the 2024-26
+      F-150 and the other Fords with its newer messages. Still being road-tested, so it can't be your only warning.
+  # BluePilot: opendbc sunnypilot/car/ford/bluepilot/hud_ext.py
+  - key: send_cluster_alert_chime
+    widget: toggle
+    title: '[Vehicle] Dash Chime for Alerts'
+    description: Play the dash's own hands-on-wheel chime for BluePilot's most serious warnings, the ones with a warning
+      sound, such as TAKE CONTROL IMMEDIATELY. It plays along with BluePilot's own sound. Not on the 2024-26 F-150 and the
+      other Fords with its newer messages.
   # BluePilot: the F-150 Lightning DC charge screen (bluepilot/selfdrive/dc_charge), shown for the Lightning only
   - key: BPDcChargeMode
     widget: multiple_button
