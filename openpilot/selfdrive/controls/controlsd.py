@@ -273,7 +273,11 @@ class Controls(ControlsExt):
 
 
 def main():
-  config_realtime_process(4, Priority.CTRL_HIGH)
+  # BluePilot: core 6, not 4, beside selfdrived (see its main), which it follows in the loop anyway. card then has
+  # core 4 to itself. At comma's 1.69 GHz cap card's frame fills most of the 10 ms, and all of it on a frame in which
+  # Ford Radar Leads finishes a scan (20 a second); controlsd waited behind it and the loop fell under 100 Hz.
+  config_realtime_process(6, Priority.CTRL_HIGH)
+  # End BluePilot
   controls = Controls()
   controls.run()
 
